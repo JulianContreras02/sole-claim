@@ -52,6 +52,7 @@ The same `cache` recipe with a single piece removed, 40 runs each:
 
 ## Limits
 
+- **The recorded results come from a harness whose fake API answered one call at a time.** The harness is fixed; the campaign is being repeated and these numbers will be replaced.
 - "0 of 40" means no violation was found in 40 runs, not that one is impossible.
 - Only the `database` queue and cache drivers were run. Redis and SQS were not.
 - Timings are scaled down to seconds. Five hours is the skew tested; the smallest skew that breaks `cache` was not measured.

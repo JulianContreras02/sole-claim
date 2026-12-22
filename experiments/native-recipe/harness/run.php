@@ -18,6 +18,7 @@ if ($sc === 'poison') { $env['POISON'] = 'a-005'; }
 $noTimeout = $sc === 'pause_mid'; if ($noTimeout) { $env['NO_TIMEOUT'] = '1'; }
 $procs = [];
 $start = function (string $name, array $cmd, bool $skew = false) use (&$procs, $env, $log): int {
+    if ($name === 'api') { $env['PHP_CLI_SERVER_WORKERS'] = '6'; }
     if ($skew) { $env['LD_PRELOAD'] = glob('/usr/lib/*/faketime/libfaketime.so.1')[0]; $env['FAKETIME'] = '+5h'; $env['DONT_FAKE_MONOTONIC'] = '1'; }
     $p = proc_open($cmd, [['file', '/dev/null', 'r'], ['file', $log.'.err', 'a'], ['file', $log.'.err', 'a']], $pipes, '/app', $env);
     $pid = proc_get_status($p)['pid']; $procs[$pid] = [$name, $p, microtime(true), null]; return $pid;
@@ -34,7 +35,7 @@ $one = in_array($sc, ['dup', 'skew_host', 'conn', 'pause_mid'], true);   // one 
 foreach ($one ? ['a'] : ['a', 'b', 'c'] as $p) { for ($i = 1; $i <= ($sc === 'claimrace' ? intdiv($n, 3) : ($one ? 120 : $n)); $i++) { $rows[] = sprintf("('%s-%03d','%s')", $p, $i, $p); } }
 foreach (array_chunk($rows, 1000) as $c) { $pdo->exec('INSERT INTO source (unit_key, partition_key) VALUES '.implode(',', $c)); }
 $total = count($rows);
-$env['PHP_CLI_SERVER_WORKERS'] = '6'; $start('api', ['php', '-S', "127.0.0.1:$port", '/recipe/harness/api.php']); unset($env['PHP_CLI_SERVER_WORKERS']);
+$start('api', ['php', '-S', "127.0.0.1:$port", '/recipe/harness/api.php']);
 for ($i = 0; $i < 100 && ! @fsockopen('127.0.0.1', (int) $port); $i++) { usleep(50_000); }
 $allSkew = $sc === 'skew_app'; $t0 = microtime(true);
 $w = [];
@@ -71,7 +72,7 @@ while (microtime(true) < $deadline) {
     if ($final >= $total && (! str_starts_with($sc, 'pause') || $resume)) { break; }
 }
 $tEnd = microtime(true); usleep(1_200_000); $reap();   // let late writers write
-foreach ($procs as $pid => $x) { if ($x[3] === null) { posix_kill($pid, SIGKILL); } }
+foreach ($procs as $pid => $x) { if ($x[0] === 'api') { exec("pkill -KILL -P $pid"); } if ($x[3] === null) { posix_kill($pid, SIGKILL); } }
 usleep(100_000); foreach ($procs as $pid => $x) { if ($x[3] === null) { $procs[$pid][3] = INF; } }
 // runs as intervals on the API's clock; a run with no end lasts until its process died
 $runs = $calls = [];
