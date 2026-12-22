@@ -1,0 +1,19 @@
+# Working notes of the design process; not part of the project
+/.solofounder/
+
+vendor/
+node_modules/
+.phpunit.cache/
+.php-cs-fixer.cache
+.deptrac.cache
+infection.log
+coverage/
+
+.env
+.env.*
+!.env.example
+
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
