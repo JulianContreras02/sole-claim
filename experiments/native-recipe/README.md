@@ -1,61 +1,88 @@
-# Native Laravel recipe under faults
+# Does this need a library? Laravel's own tools under faults
 
-Before writing a library, this experiment asks whether one is needed. It takes a batch job built only with Laravel primitives and breaks it on purpose, with real `queue:work` processes and real `SIGKILL`s.
+A batch job built with nothing but Laravel ([63 lines](app/Jobs/NativePartition.php)) is killed, paused, delivered twice and run with a wrong clock, using real `queue:work` processes and real `SIGKILL`s, on MySQL 8.4 and PostgreSQL 18.
 
-**Answer: the native recipe keeps the record correct in every scenario below.** Each native variant does fail to finish on time, or runs twice at once, under some faults.
+**It never wrote a wrong record.** In 2,400 runs: 0 units claimed twice, 0 outcomes stored twice, 0 lost, 0 late writes accepted. You do not need a library to avoid duplicates.
+
+What does go wrong is narrower. Depending on the lock you pick, some faults let two runs work on the same partition at once, or stop progress for longer than we waited.
+
+## The recipe
+
+1. A scheduler claims new rows with `INSERT … SELECT` under a unique key, inside a short lock.
+2. It dispatches one job per partition. `tries = 1`: the scheduler re-dispatches, the queue never retries.
+3. The job takes a lock on its partition, with an expiry.
+4. It reads pending units, least-attempted first, and stamps them with this run's id.
+5. It calls a slow HTTP API for the chunk.
+6. In one transaction it stores each outcome only `WHERE status = 'pending' AND last_run = <this run>`, and writes the local effect only if that update changed a row.
+
+There is no `processing` state, so a dead worker leaves nothing to clean up.
 
 ## What is compared
 
-Every variant claims rows from a source table, calls a slow HTTP API for each chunk, and stores the outcome and a local effect in one transaction.
+The same recipe with three different locks, and one design that is not native:
 
-| Arm | Mutual exclusion | Native? |
-|---|---|---|
-| `cache` | `WithoutOverlapping` on the `database` cache store | yes |
-| `engine` | `GET_LOCK()` / `pg_try_advisory_lock()` | yes |
-| `symfony` | `symfony/lock` 8.2 `PdoStore` | one package |
-| `proto` | throw-away prototype: row lock on the engine clock, `processing` state, watchdog | no |
+| Arm | Lock on the partition |
+|---|---|
+| `cache` | `WithoutOverlapping` on the `database` cache store |
+| `engine` | `GET_LOCK()` / `pg_try_advisory_lock()` |
+| `symfony` | `symfony/lock` 8.2 `PdoStore` (one extra package) |
+| `proto` | Our first library design: own row lock, `processing` state, watchdog |
 
-`proto` is a sketch to compare against, not a finished design.
+`proto` did not beat the recipe, and in one row it did worse, so it was dropped. It stays here because the numbers are why.
 
 ## Results
 
-2,400 runs: 15 scenarios × 4 arms × 2 engines (MySQL 8.4, PostgreSQL 18) × 20 repetitions. Across all of them: **0 double claims, 0 double effects, 0 lost effects, 0 stale writes accepted.**
+15 scenarios × 4 arms × 2 engines × 20 repetitions.
 
-Runs with a defect, out of 40 (both engines added up). *Overlap*: two runs of the same partition at once, so the external call may repeat. *Unfinished*: units still pending when the run was cut off at 45 seconds.
+Eight scenarios finished in every arm with no two runs on the same partition: no fault (`base`), `SIGKILL` mid-batch (`kill`), the same job delivered twice (`dup`), API down (`down`), application and database in time zones five hours apart (`tz`), every application process with its clock five hours ahead (`skew_app`), queue table wiped (`lost`), four schedulers at once (`claimrace`). `tz`, `skew_app` and `lost` also kill the worker.
+
+The other seven are below. Each cell counts runs out of 40, both engines added up. The record was correct in all of them.
+
+- *Overlap*: two runs held the same partition at the same time.
+- *Repeat*: at least one unit was sent to the API more than once.
+- *Unfinished*: units were still pending when the harness stopped the run at 45 seconds.
 
 | Scenario | `cache` | `engine` | `symfony` | `proto` |
 |---|---|---|---|---|
-| No fault, `SIGKILL` mid-batch, duplicate delivery, API down, app 5 h behind in time zone, whole app's clock +5 h, queue wiped, four schedulers | 0 | 0 | 0 | 0 |
-| One worker's clock +5 h, alive (`skew_host`) | 37 overlap | 0 | 0 | 0 overlap, 32 repeat calls |
-| That worker dies holding the lock (`skew_kill`) | 40 unfinished | 0 | 0 | 0 |
-| Lock owner's connection is cut (`conn`) | 0 | 40 overlap | 0 | 0 |
-| Host vanishes with its connection open (`gone`) | 0 | 40 unfinished | 0 | 0 |
-| Pause longer than the lock's TTL (`pause`, `pause_mid`) | 40 overlap | 0 | 40 overlap | 40 overlap |
+| One worker's clock is 5 h ahead (`skew_host`) | 37 overlap, 32 repeat | 0 | 0 | 36 repeat |
+| That worker dies holding the lock (`skew_kill`) | **40 unfinished** | 40 repeat | 40 repeat | 40 repeat |
+| The database connection of the lock's owner is cut (`conn`) | 0 | 40 overlap, 11 repeat | 0 | 0 |
+| A worker freezes for good, connection open (`gone`) | 40 repeat | **40 unfinished** | 40 repeat | 40 repeat |
+| A worker freezes longer than the lock lives (`pause`) | 40 overlap, 40 repeat | 2 overlap, 40 repeat | 40 overlap, 40 repeat | 40 overlap, 40 repeat |
+| Same, waking up while another run is calling the API (`pause_mid`) | 40 overlap, 40 repeat | 0 | 40 overlap, 40 repeat | 40 overlap, 40 repeat |
 | One unit always fails (`poison`) | 40 unfinished | 40 unfinished | 40 unfinished | 40 unfinished |
 
-- **`SIGKILL` always repeats the external call** for the chunk in flight, in all four arms. No arm can avoid that.
-- In `poison`, *unfinished* means healthy units of the same chunk were held back by the failing one.
-- `proto` repeats calls in `skew_host` because its `failed()` hook takes rows away from a run that is still alive. With the hook disabled: 0 of 20.
+- **A repeated call is the normal price of a crash.** When a worker dies mid-call nobody knows whether the API acted, so the next run asks again: 40 of 40 in `kill`, in every arm. Send an idempotency key.
+- In `gone`, `report.php` also shows an overlap. The harness counts the frozen process as a run that never ended.
+- In `poison`, *unfinished* means healthy units: the failing one holds back the 9 that share its chunk.
+- `proto` repeats calls in `skew_host` because its `failed()` hook takes rows away from a run that is still alive. With the hook disabled: 0 of 40.
 
-### Every guard matters
+### Remove one guard and it breaks
 
-The same `cache` recipe with a single piece removed, 40 runs each:
+The `cache` recipe with a single piece removed, 40 runs each:
 
-| Removed | Scenario | Result |
+| Removed | Fault | Result |
 |---|---|---|
-| `expireAfter()` | `kill` | 40 unfinished |
-| The lock | `dup` | 40 overlap |
-| Owner check in the `UPDATE` | `pause_mid` | 40 with a stale write accepted |
-| Owner and status checks | `pause_mid` | 40 with a double effect |
-| `ORDER BY attempts` | `poison` | the failing unit blocks 59 healthy ones instead of 9 |
-| The lock around the claim | `claimrace` | 12 with a deadlock, MySQL only |
+| The lock's expiry | Worker killed | 40 unfinished |
+| The lock | Job delivered twice | 40 overlap; 5 never finished (see below) |
+| `last_run = ?` in the update | Worker paused mid-call | 40 with a late write accepted |
+| `last_run = ?` and `status = 'pending'` | Worker paused mid-call | 40 with the effect applied twice |
+| `ORDER BY attempts` | One unit always fails | 40 unfinished: it blocks 59 healthy units instead of 9 |
+| The lock around the claim | Four schedulers at once | 12 of 20 deadlocked on MySQL, 0 of 20 on PostgreSQL; the next round recovered |
+
+The five that never finished are all on PostgreSQL. Two runs kept taking the same ten units from each other: each one invalidated the other's stamp, both writes were refused, and both tried again until the 45 seconds ran out. The record stayed correct and nothing advanced.
+
+## What this means
+
+- One Laravel application, hosts with synchronized clocks and someone who will maintain these guards: use the recipe. With `symfony/lock` instead of the cache lock, the wrong clock stops mattering too.
+- The recipe is correct but easy to break, and nothing warns you when a guard goes missing.
 
 ## Limits
 
-- **The recorded results come from a harness whose fake API answered one call at a time.** The harness is fixed; the campaign is being repeated and these numbers will be replaced.
-- "0 of 40" means no violation was found in 40 runs, not that one is impossible.
+- "0 of 40" means no violation was found in 40 runs. A real rate of up to 7 % would still fit.
 - Only the `database` queue and cache drivers were run. Redis and SQS were not.
-- Timings are scaled down to seconds. Five hours is the skew tested; the smallest skew that breaks `cache` was not measured.
+- Timings are scaled down to seconds. The lock lives 6 seconds here ([`Timings.php`](app/Arms/Timings.php)), so a five-hour skew is 3,000 times its lifetime. The smallest skew that matters was not measured here.
+- The `Idempotency-Key` is computed per chunk, not per unit. If a retry groups the units differently, the key changes.
 
 ## Run it
 
@@ -74,4 +101,16 @@ docker compose down -v
 
 On Git Bash for Windows, run `export MSYS_NO_PATHCONV=1` first.
 
-The full campaign is `all.sh 20 10 /app/full.jsonl` and takes about an hour. Recorded results are in [`results/`](results), one JSON object per run: `full` and `gone` are the 2,400 runs, `abl` the removed guards.
+That quick run is 12 executions. Expect `unfin 1` only in `skew_kill` with `cache`, `overlap 1` only in `conn` with `engine`, and zeros in `dupcl`, `2xeff`, `loseff` and `stale` everywhere:
+
+```text
+scenario           arm      engine    n  fault  unfin  dupcl  2xeff loseff  stale overlap  2xcall  tickE recovery p50/max
+kill               engine   pgsql     1      1      0      0      0      0      0       0       1      0      5.4 / 5.4
+kill               cache    pgsql     1      1      0      0      0      0      0       0       1      0      8.2 / 8.2
+skew_kill          engine   pgsql     1      1      0      0      0      0      0       0       1      0      5.3 / 5.3
+skew_kill          cache    pgsql     1      1      1      0      0      0      0       0       0      0    44.7 / 44.7
+conn               cache    pgsql     1      1      0      0      0      0      0       0       0      0      5.6 / 5.6
+conn               engine   pgsql     1      1      0      0      0      0      0       1       1      0      4.0 / 4.0
+```
+
+The full campaign is `all.sh 20 10 /app/full.jsonl` and takes about an hour. Recorded results are in [`results/`](results), one JSON object per run: `full` holds the 2,400 runs, `abl` the 240 with a guard removed, and `proto-no-hook` the 40 of the prototype without its hook.
