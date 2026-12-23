@@ -57,6 +57,18 @@ The other seven are below. Each cell counts runs out of 40, both engines added u
 - In `poison`, *unfinished* means healthy units: the failing one holds back the 9 that share its chunk.
 - `proto` repeats calls in `skew_host` because its `failed()` hook takes rows away from a run that is still alive. With the hook disabled: 0 of 40.
 
+### How wrong must the clock be?
+
+Five hours is an exaggeration, so the two clock scenarios were repeated with smaller skews: 480 more runs, 40 per cell. The lock lives 6 seconds. *Recovery* is the median time from the worker's death to the last unit stored.
+
+| One worker's clock is ahead by | `cache`, alive | `cache`, dies: recovery | `symfony`, alive | `symfony`, dies: recovery |
+|---|---|---|---|---|
+| 3 s | 1 overlap, 0 repeat | 11.4 s | 0 | 9.4 s |
+| 10 s | 39 overlap, 34 repeat | 18.4 s | 0 | 9.6 s |
+| 30 s | 37 overlap, 34 repeat | 38.7 s | 0 | 9.3 s |
+
+The trouble starts when the skew approaches the lock's lifetime: the fast worker sees a live lock as expired. If it dies, its lock stays held for as long as its clock was ahead. `symfony/lock` asks the database for the time, so the skew does not matter.
+
 ### Remove one guard and it breaks
 
 The `cache` recipe with a single piece removed, 40 runs each:
@@ -81,7 +93,8 @@ The five that never finished are all on PostgreSQL. Two runs kept taking the sam
 
 - "0 of 40" means no violation was found in 40 runs. A real rate of up to 7 % would still fit.
 - Only the `database` queue and cache drivers were run. Redis and SQS were not.
-- Timings are scaled down to seconds. The lock lives 6 seconds here ([`Timings.php`](app/Arms/Timings.php)), so a five-hour skew is 3,000 times its lifetime. The smallest skew that matters was not measured here.
+- Timings are scaled down to seconds. The lock lives 6 seconds here ([`Timings.php`](app/Arms/Timings.php)), so a five-hour skew is 3,000 times its lifetime. With a longer lock, the skew that matters grows with it.
+- A worker whose clock is *behind* was not tested. With the `database` queue it never sees a job, because the driver compares `available_at` with the worker's own clock.
 - The `Idempotency-Key` is computed per chunk, not per unit. If a retry groups the units differently, the key changes.
 
 ## Run it
@@ -93,6 +106,7 @@ docker compose up -d --build --wait
 docker compose exec php bash -c 'composer create-project laravel/laravel /app "^13.0" -n && cd /app && composer require symfony/lock:^8.2.1 -n && bash /recipe/harness/install.sh'
 
 # all.sh <repetitions> <parallel> <output> [arms] [scenarios] [engines] [ablation]
+# an ablation such as ahead10s sets the clock skew instead
 docker compose exec php bash /recipe/harness/all.sh 1 4 /app/quick.jsonl "cache engine" "kill skew_kill conn"
 docker compose exec php php /recipe/harness/report.php /app/quick.jsonl
 
@@ -113,4 +127,4 @@ conn               cache    pgsql     1      1      0      0      0      0      
 conn               engine   pgsql     1      1      0      0      0      0      0       1       1      0      4.0 / 4.0
 ```
 
-The full campaign is `all.sh 20 10 /app/full.jsonl` and takes about an hour. Recorded results are in [`results/`](results), one JSON object per run: `full` holds the 2,400 runs, `abl` the 240 with a guard removed, and `proto-no-hook` the 40 of the prototype without its hook.
+The full campaign is `all.sh 20 10 /app/full.jsonl` and takes about an hour. Recorded results are in [`results/`](results), one JSON object per run: `full` holds the 2,400 runs, `skew` the 480 with smaller clock skews, `abl` the 240 with a guard removed, and `proto-no-hook` the 40 of the prototype without its hook.
