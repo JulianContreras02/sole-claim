@@ -1,0 +1,47 @@
+name: sole-claim
+
+services:
+  php:
+    build:
+      context: docker
+      args:
+        PHP: ${PHP_VERSION:-8.5}
+    init: true
+    command: sleep infinity
+    volumes:
+      - .:/app
+      - vendor:/app/vendor
+    depends_on:
+      mysql: { condition: service_healthy }
+      pgsql: { condition: service_healthy }
+
+  mysql:
+    image: mysql:${MYSQL_VERSION:-8.4}
+    command: --max-connections=300 --innodb-flush-log-at-trx-commit=2
+    environment:
+      MYSQL_ROOT_PASSWORD: secret
+      MYSQL_DATABASE: sole_claim
+    ports: ["127.0.0.1::3306"] # a free port, so it never clashes with a local server
+    healthcheck:
+      # Over TCP: the temporary server that initialises the image only listens on the socket.
+      test: mysqladmin ping -h 127.0.0.1 -uroot -psecret --silent
+      interval: 2s
+      timeout: 5s
+      retries: 60
+
+  pgsql:
+    image: postgres:${POSTGRES_VERSION:-18}
+    command: postgres -c max_connections=300
+    environment:
+      POSTGRES_PASSWORD: secret
+      POSTGRES_DB: sole_claim
+    ports: ["127.0.0.1::5432"] # a free port, so it never clashes with a local server
+    healthcheck:
+      test: pg_isready -h 127.0.0.1 -U postgres
+      interval: 2s
+      timeout: 5s
+      retries: 60
+
+volumes:
+  # Kept out of the bind mount: thousands of small files are slow to read through it on Windows and macOS.
+  vendor:
