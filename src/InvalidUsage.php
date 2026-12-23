@@ -1,0 +1,105 @@
+<?php
+
+declare(strict_types=1);
+
+namespace SoleClaim;
+
+/** The calling code needs a change. Retrying does not help. */
+final class InvalidUsage extends \LogicException implements SoleClaimException
+{
+    /** @internal */
+    public static function insideTransaction(string $operation): self
+    {
+        return new self("$operation() was called inside an open transaction. It commits its own work, and a rollback of yours would erase it. "
+            . "Call $operation() outside the transaction; to write together with a unit, pass your writes to Unit::complete(). If you did not open it, an earlier job or request of this process left it open.");
+    }
+
+    /** @internal */
+    public static function transactionLeftOpen(): self
+    {
+        return new self('The work returned with a transaction still open. It was rolled back, with every unit completed inside it. '
+            . 'Commit before returning or, better, pass your writes to Unit::complete() and let it open and commit the transaction.');
+    }
+
+    /** @internal */
+    public static function transactionEndedByWrite(string $key): self
+    {
+        return new self("The closure passed to Unit::complete() for \"$key\" ended the transaction it runs in, so the unit and its writes are not atomic. "
+            . 'Remove the commit, the rollback or, on MySQL, the DDL statement (it commits implicitly) from the closure.');
+    }
+
+    /**
+     * @internal
+     *
+     * @param non-empty-list<string> $keys
+     */
+    public static function unitsLeftOpen(array $keys, int $claimed): self
+    {
+        $sample = implode(', ', array_slice($keys, 0, 5)) . (count($keys) > 5 ? '…' : '');
+
+        return new self('The work returned without resolving ' . count($keys) . " of $claimed units ($sample). They were recorded as failed. "
+            . 'Call complete(), completeWithoutWriting() or fail() on every unit. If you did, the transaction around those calls was rolled back.');
+    }
+
+    /** @internal */
+    public static function completedTwice(string $key): self
+    {
+        return new self("Unit \"$key\" was already completed by this run, and its outcome cannot change. Remove the second call.");
+    }
+
+    /** @internal */
+    public static function completedAfterFail(string $key): self
+    {
+        return new self("Unit \"$key\" was marked with fail() and cannot be completed in the same chunk. Call one or the other; \"continue\" is probably missing after fail().");
+    }
+
+    /** @internal */
+    public static function badText(string $what, string $problem): self
+    {
+        return new self("$what $problem.");
+    }
+
+    /** @internal */
+    public static function outOfRange(string $what, int $given, int $min, ?int $max): self
+    {
+        return new self("$what must be " . ($max === null ? "$min or more" : "between $min and $max") . "; $given given.");
+    }
+
+    /** @internal */
+    public static function emptySource(): self
+    {
+        return new self('The source query is empty.');
+    }
+
+    /** @internal */
+    public static function namedPlaceholders(): self
+    {
+        return new self('The source query takes positional parameters only: use "?" in the SQL and pass a list of values.');
+    }
+
+    /** @internal */
+    public static function listInsteadOfPairs(): self
+    {
+        return new self('Source::iterable() takes pairs of unit key => partition key, and this is a plain list: its units would be 0, 1, 2… '
+            . 'Use the unit as the key, for example: [\'a.csv\' => \'supplier-1\'].');
+    }
+
+    /** @internal */
+    public static function sourceColumns(\Throwable $previous): self
+    {
+        return new self('The source query must return the columns unit_key, partition_key and sort_key. '
+            . 'Add the missing alias, for example: SELECT id AS unit_key, account_id AS partition_key, created_at AS sort_key FROM …', 0, $previous);
+    }
+
+    /** @internal */
+    public static function unsupportedDriver(string $driver): self
+    {
+        return new self("The \"$driver\" driver is not supported. Use a MySQL or PostgreSQL connection.");
+    }
+
+    /** @internal */
+    public static function silentPdo(): self
+    {
+        return new self('PDO must throw its errors: set PDO::ATTR_ERRMODE to PDO::ERRMODE_EXCEPTION.');
+    }
+}
