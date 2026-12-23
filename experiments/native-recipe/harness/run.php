@@ -17,9 +17,9 @@ $env = ['PATH' => getenv('PATH'), 'HOME' => '/tmp', 'ARM' => $arm, 'ABLATE' => $
 if ($sc === 'poison') { $env['POISON'] = 'a-005'; }
 $noTimeout = $sc === 'pause_mid'; if ($noTimeout) { $env['NO_TIMEOUT'] = '1'; }
 $procs = [];
-$start = function (string $name, array $cmd, bool $skew = false) use (&$procs, $env, $log): int {
+$start = function (string $name, array $cmd, bool $skew = false) use (&$procs, $env, $log, $abl): int {
     if ($name === 'api') { $env['PHP_CLI_SERVER_WORKERS'] = '6'; }
-    if ($skew) { $env['LD_PRELOAD'] = glob('/usr/lib/*/faketime/libfaketime.so.1')[0]; $env['FAKETIME'] = '+5h'; $env['DONT_FAKE_MONOTONIC'] = '1'; }
+    if ($skew) { $env['LD_PRELOAD'] = glob('/usr/lib/*/faketime/libfaketime.so.1')[0]; $env['FAKETIME'] = preg_match('~^ahead(\d+[smh])$~', $abl, $m) ? "+$m[1]" : '+5h'; $env['DONT_FAKE_MONOTONIC'] = '1'; }
     $p = proc_open($cmd, [['file', '/dev/null', 'r'], ['file', $log.'.err', 'a'], ['file', $log.'.err', 'a']], $pipes, '/app', $env);
     $pid = proc_get_status($p)['pid']; $procs[$pid] = [$name, $p, microtime(true), null]; return $pid;
 };
