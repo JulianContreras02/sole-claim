@@ -1,0 +1,16 @@
+# The core must never learn that Laravel exists. Run with --fail-on-uncovered: without it, a dependency
+# on any other framework would be reported and still exit 0.
+deptrac:
+  paths: [./src]
+  layers:
+    - name: Core
+      collectors: [{ type: directory, value: src/(?!Laravel/).* }]
+    - name: Bridge
+      collectors: [{ type: directory, value: src/Laravel/.* }]
+    - name: Illuminate
+      collectors: [{ type: classLike, value: ^Illuminate\\.* }]
+    - name: Psr
+      collectors: [{ type: classLike, value: ^Psr\\.* }]
+  ruleset:
+    Core: [Psr]
+    Bridge: [Core, Illuminate, Psr]
