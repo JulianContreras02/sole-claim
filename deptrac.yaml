@@ -10,7 +10,7 @@ deptrac:
     - name: Illuminate
       collectors: [{ type: classLike, value: ^Illuminate\\.* }]
     - name: Psr
-      collectors: [{ type: classLike, value: ^Psr\\.* }]
+      collectors: [{ type: classLike, value: ^Psr\\(Log|EventDispatcher)\\.* }]
   ruleset:
     Core: [Psr]
     Bridge: [Core, Illuminate, Psr]

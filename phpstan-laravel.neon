@@ -8,6 +8,8 @@ includes:
 
 parameters:
   level: max
+  # Its own cache: sharing the default one with phpstan.neon corrupts it when both run at once.
+  resultCachePath: %tmpDir%/resultCache-laravel.php
   paths:
     - src/Laravel
     - examples/laravel

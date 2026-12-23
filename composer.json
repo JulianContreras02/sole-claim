@@ -6,7 +6,9 @@
     "keywords": ["batch", "idempotency", "lease", "queue", "jobs", "mysql", "postgresql", "laravel"],
     "require": {
         "php": "^8.5",
+        "ext-mbstring": "*",
         "ext-pdo": "*",
+        "psr/event-dispatcher": "^1.0",
         "psr/log": "^3.0"
     },
     "require-dev": {
@@ -38,6 +40,11 @@
     "autoload-dev": {
         "psr-4": {
             "SoleClaim\\Tests\\": "tests/"
+        }
+    },
+    "extra": {
+        "laravel": {
+            "providers": ["SoleClaim\\Laravel\\SoleClaimServiceProvider"]
         }
     },
     "config": {

@@ -9,6 +9,7 @@ parameters:
   paths:
     - src
     - tests
+    - examples/invoicing.php
     - examples/plain-php.php
   excludePaths:
-    - src/Laravel (?)
+    - src/Laravel
