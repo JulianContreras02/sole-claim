@@ -29,7 +29,7 @@ foreach ($registration->invalid as $row) {
 // Same $pdo as above: that is what makes step 3 atomic.
 $saveInvoice = $pdo->prepare('INSERT INTO invoices (order_id, number) VALUES (?, ?)');
 
-// Store by store, so that one with problems does not hold up the others.
+// One store at a time, 45 s at most each (20 + 25). Two runs may work on the same store, never on the same order.
 foreach ($soleClaim->claimable($invoicing) as $store) {
     // 2. Claim: run() takes ten orders at a time. While its lease lasts, an order belongs to this run and to no other.
     // After 20 s no new chunk starts; the last one may still take its 25 s.
@@ -46,7 +46,7 @@ foreach ($soleClaim->claimable($invoicing) as $store) {
 
             // 3. Complete: BEGIN, complete the order if it is still ours, run the closure, COMMIT. Both are saved, or neither.
             if (! $order->complete('invoiced', write: fn() => $saveInvoice->execute([$order->key, $number]))) {
-                return; // The lease expired: another run has this order, and may have the rest. Nothing was saved here.
+                return; // The lease expired: another run has this order, and may have the rest. Saves nothing and ends this run.
             }
         }
     });
