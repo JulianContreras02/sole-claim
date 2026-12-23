@@ -17,3 +17,6 @@ coverage/
 .vscode/
 .DS_Store
 Thumbs.db
+
+# A library is tested against the range it declares, not against one locked set
+composer.lock

@@ -1,0 +1,58 @@
+{
+    "name": "sole-claim/sole-claim",
+    "description": "Batch work units that are recorded once and settled once, even when a worker dies. Framework-agnostic core for MySQL and PostgreSQL, with a Laravel bridge.",
+    "license": "MIT",
+    "type": "library",
+    "keywords": ["batch", "idempotency", "lease", "queue", "jobs", "mysql", "postgresql", "laravel"],
+    "require": {
+        "php": "^8.5",
+        "ext-pdo": "*",
+        "psr/log": "^3.0"
+    },
+    "require-dev": {
+        "ext-pcntl": "*",
+        "ext-pdo_mysql": "*",
+        "ext-pdo_pgsql": "*",
+        "deptrac/deptrac": "^4.7",
+        "friendsofphp/php-cs-fixer": "^3.95",
+        "larastan/larastan": "^3.16",
+        "orchestra/testbench": "^11.0",
+        "phpstan/phpstan": "^2.4",
+        "phpstan/phpstan-phpunit": "^2.1",
+        "phpstan/phpstan-strict-rules": "^2.1",
+        "phpunit/phpunit": "^13.0",
+        "shipmonk/composer-dependency-analyser": "^1.8"
+    },
+    "conflict": {
+        "illuminate/database": "<13.0 || >=14.0",
+        "illuminate/support": "<13.0 || >=14.0"
+    },
+    "suggest": {
+        "illuminate/database": "^13.0, for the Laravel bridge"
+    },
+    "autoload": {
+        "psr-4": {
+            "SoleClaim\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "SoleClaim\\Tests\\": "tests/"
+        }
+    },
+    "config": {
+        "sort-packages": true
+    },
+    "scripts": {
+        "analyse": [
+            "phpstan analyse --memory-limit=1G",
+            "phpstan analyse --memory-limit=1G --configuration=phpstan-laravel.neon"
+        ],
+        "layers": "deptrac analyse --fail-on-uncovered --report-uncovered --no-progress",
+        "dependencies": "composer-dependency-analyser",
+        "style": "php-cs-fixer check --diff",
+        "style:fix": "php-cs-fixer fix",
+        "test": "phpunit",
+        "check": ["@composer validate --strict", "@style", "@analyse", "@layers", "@dependencies", "@test"]
+    }
+}
