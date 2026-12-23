@@ -1,0 +1,96 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  quality:
+    name: Static analysis, style and layers
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
+        with:
+          php-version: '8.5'
+          extensions: mbstring, pcntl, pdo_mysql, pdo_pgsql
+          coverage: none
+      - run: composer validate --strict
+      - uses: ramsey/composer-install@65e4f84970763564f46a70b8a54b90d033b3bdda # 4.0.0
+      - run: composer audit
+      - run: composer style
+      - run: composer analyse
+      - run: composer layers
+      - run: composer dependencies
+
+  tests:
+    name: PHP ${{ matrix.php }}, ${{ matrix.engine }}${{ matrix.dependencies == 'lowest' && ', lowest dependencies' || '' }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.5', '8.6']
+        engine: ['mysql 8.4', 'mysql 9.7', 'pgsql 15', 'pgsql 16', 'pgsql 17', 'pgsql 18', 'pgsql 19']
+        dependencies: [highest]
+        include:
+          - { php: '8.5', engine: 'mysql 8.4', dependencies: lowest }
+          - { php: '8.5', engine: 'pgsql 15', dependencies: lowest }
+    env:
+      ENGINE: ${{ matrix.engine }}
+      # Composer skips versions with a security advisory by default, so "lowest" would silently test a
+      # newer Laravel than the one composer.json declares.
+      COMPOSER_NO_BLOCKING: ${{ matrix.dependencies == 'lowest' && '1' || '0' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Start the engine
+        run: |
+          read -r name version <<< "$ENGINE"
+          export MYSQL_VERSION="$version" POSTGRES_VERSION="$version"
+          docker compose up --detach --wait "$name"
+          case "$name" in
+            mysql) dsn="mysql:host=127.0.0.1;port=$(docker compose port mysql 3306 | cut -d: -f2);dbname=sole_claim;charset=utf8mb4" user=root ;;
+            pgsql) dsn="pgsql:host=127.0.0.1;port=$(docker compose port pgsql 5432 | cut -d: -f2);dbname=sole_claim" user=postgres ;;
+          esac
+          { echo "TEST_DSN=$dsn"; echo "TEST_USER=$user"; echo "TEST_PASSWORD=secret"; } >> "$GITHUB_ENV"
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: mbstring, pcntl, pdo_mysql, pdo_pgsql
+          coverage: none
+      - uses: ramsey/composer-install@65e4f84970763564f46a70b8a54b90d033b3bdda # 4.0.0
+        with:
+          dependency-versions: ${{ matrix.dependencies }}
+      - name: The lowest Laravel is the one composer.json declares
+        if: matrix.dependencies == 'lowest'
+        run: composer show laravel/framework | grep -E '^versions.* v13\.0\.0$'
+      - run: vendor/bin/phpunit
+      - name: The core alone, with no illuminate/* package installed
+        run: |
+          composer remove --dev --no-interaction larastan/larastan orchestra/testbench
+          if composer show --name-only | grep -E '^(illuminate|laravel)/'; then exit 1; fi
+          vendor/bin/phpunit --testsuite core
+
+  # The only required check: adding a version to the matrix does not touch the branch protection.
+  ci-ok:
+    if: always()
+    needs: [quality, tests]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Every job succeeded
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for result in $RESULTS; do [ "$result" = success ] || exit 1; done
