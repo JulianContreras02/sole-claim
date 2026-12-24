@@ -194,6 +194,16 @@ abstract class SessionContract extends StoreTestCase
         self::assertSame([[], [['id' => 1]]], $seen, 'READ COMMITTED, also in the new connection');
     }
 
+    /** READ COMMITTED is only for the transactions of the library: the writes of the user run as their connection says. */
+    public function testTheWritesKeepTheIsolationLevelOfTheConnection(): void
+    {
+        $this->close(function (): void {
+            self::assertSame([], $this->rows("SELECT id FROM {$this->table}_effects"));
+            static::engine()->connect()->exec("INSERT INTO {$this->table}_effects (id) VALUES (1)");
+            self::assertCount(static::onMySql() ? 0 : 1, $this->rows("SELECT id FROM {$this->table}_effects"), 'MySQL starts with REPEATABLE READ');
+        });
+    }
+
     public function testBeginNeverReplacesATransactionThatIsAlreadyOpen(): void
     {
         $this->db->exec('BEGIN');

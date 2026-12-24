@@ -112,6 +112,7 @@ final class IlluminateSession implements DatabaseSession
             if (! $this->causedByLostConnection($e)) {
                 throw $e;
             }
+            $connection->disconnect(); // the first releases of Laravel 13 keep the dead PDO, which believes it is in a transaction
         }
     }
 
