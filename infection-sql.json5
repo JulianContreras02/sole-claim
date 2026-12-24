@@ -4,6 +4,7 @@
     "timeout": 20,
     "tmpDir": "/tmp/infection-sql",
     "initialTestsPhpOptions": "-d pcov.enabled=1",
+    "testFrameworkOptions": "--testsuite=unit,mysql,pgsql",
     "logs": { "text": "var/infection-sql.log", "json": "var/infection-sql.json" },
     "mutators": { "SoleClaim\\Dev\\SqlMutator": true }
 }

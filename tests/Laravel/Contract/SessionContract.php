@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace SoleClaim\Tests\Laravel\Contract;
 
+use Illuminate\Database\Connection;
 use Illuminate\Database\Events\TransactionBeginning;
 use Illuminate\Events\Dispatcher;
 use SoleClaim\InvalidUsage;
+use SoleClaim\Laravel\Internal\IlluminateSession;
 use SoleClaim\SoleClaim;
 use SoleClaim\Source;
 use SoleClaim\Tests\Laravel\Support\ThroughLaravel;
@@ -182,7 +184,29 @@ abstract class SessionContract extends StoreTestCase
     {
         $this->cut();
 
-        self::assertSame([['one' => 1]], $this->connectionOn($this->db)->ownTransaction('run', fn(): array => $this->connectionOn($this->db)->select('SELECT 1 AS one')));
+        $connection = $this->connectionOn($this->db);
+        $seen = $connection->ownTransaction('run', function () use ($connection): array {
+            $before = $connection->select("SELECT id FROM {$this->table}_effects");
+            static::engine()->connect()->exec("INSERT INTO {$this->table}_effects (id) VALUES (1)");
+
+            return [$before, $connection->select("SELECT id FROM {$this->table}_effects")];
+        });
+        self::assertSame([[], [['id' => 1]]], $seen, 'READ COMMITTED, also in the new connection');
+    }
+
+    public function testBeginNeverReplacesATransactionThatIsAlreadyOpen(): void
+    {
+        $this->db->exec('BEGIN');
+        $this->effect(1);
+        try {
+            new IlluminateSession(fn(): Connection => $this->laravel(), static fn(): null => null)->begin(readCommitted: true);
+            self::fail('It must throw.');
+        } catch (\PDOException) {
+        }
+
+        self::assertTrue($this->db->inTransaction());
+        $this->db->exec('COMMIT');
+        self::assertSame([1], $this->effects());
     }
 
     public function testNothingIsRepeatedOutsideATransactionThatWasLost(): void
