@@ -20,6 +20,7 @@ abstract class QueryPlanContract extends StoreTestCase
     protected function setUp(): void
     {
         parent::setUp();
+        $this->db->exec("TRUNCATE TABLE {$this->table}"); // a table swollen by other tests would change the plans
         $digits = '(' . implode(' UNION ALL ', array_map(static fn(int $d): string => "SELECT $d AS d", range(0, 9))) . ')';
         $n = '(a.d + 10 * b.d + 100 * c.d + 1000 * e.d + 10000 * f.d)';
         $now = static::onMySql() ? 'UTC_TIMESTAMP(6)' : 'now()';
@@ -66,6 +67,19 @@ abstract class QueryPlanContract extends StoreTestCase
 
         self::assertStringContainsString('_identity_unique', $plan);
         self::assertDoesNotMatchRegularExpression('/Seq Scan|Table scan on u\b/i', $plan);
+    }
+
+    public function testCountingWhatWasReallyInsertedProbesTheUniqueIndex(): void
+    {
+        if (! static::onMySql()) {
+            $this->expectNotToPerformAssertions(); // PostgreSQL says it in the INSERT
+
+            return;
+        }
+        $plan = $this->planOf('COUNT(*) AS n', fn(SoleClaim $soleClaim): Registration => $soleClaim->register($this->work, Source::iterable(['new 1' => 'p', 'new 2' => 'p'])));
+
+        self::assertMatchesRegularExpression('/Index range scan on \S+ using \S+_identity_unique/', $plan);
+        self::assertLessThanOrEqual(2, self::rowsRead($plan), $plan);
     }
 
     /** @param \Closure(SoleClaim): mixed $operation */

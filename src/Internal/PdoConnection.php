@@ -13,7 +13,7 @@ final class PdoConnection implements Connection
 
     private readonly Platform $platform;
 
-    private int $depth = 0;
+    private int $savepoints = 0;
 
     /** @throws InvalidUsage */
     public function __construct(private readonly \PDO $pdo)
@@ -53,13 +53,16 @@ final class PdoConnection implements Connection
             if (! $joined) {
                 $this->pdo->beginTransaction();
             }
-            $savepoint = 'sole_claim_' . ++$this->depth;
+            // A close may run inside the writes of another one: each needs its own.
+            $savepoint = 'sole_claim_' . ++$this->savepoints;
             try {
                 $this->openSavepoint($savepoint);
                 $won = $guard();
                 if ($won && $write !== null) {
                     $writing = true;
                     $write();
+                }
+                if ($joined || $writing) {
                     $this->proveStillOpen($savepoint);
                 }
                 if (! $joined) {
@@ -72,8 +75,6 @@ final class PdoConnection implements Connection
                 if ($joined || $writing || $try === self::MAX_TRIES || ! EngineError::isRetryable($e)) {
                     throw $e;
                 }
-            } finally {
-                $this->depth--;
             }
         }
     }
@@ -172,7 +173,6 @@ final class PdoConnection implements Connection
             $statement->bindValue($i + 1, $value, match (true) {
                 is_bool($value) => \PDO::PARAM_BOOL,
                 is_int($value) => \PDO::PARAM_INT,
-                $value === null => \PDO::PARAM_NULL,
                 default => \PDO::PARAM_STR,
             });
         }

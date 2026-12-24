@@ -39,6 +39,11 @@ abstract class ConnectionContract extends EngineTestCase
         self::assertSame([['answer' => 'yes']], $this->connection()->select($sql, [true]));
     }
 
+    public function testAnIntegerIsSentAsSuch(): void
+    {
+        self::assertCount(1, $this->connection()->select('SELECT 1 AS one LIMIT ?', [1]));
+    }
+
     // ---- close: the guard and the user's writes
 
     public function testTheCloseCommitsTheGuardAndTheWritesTogether(): void
@@ -119,6 +124,22 @@ abstract class ConnectionContract extends EngineTestCase
         self::assertSame([1, 3], $this->effects());
     }
 
+    public function testAFailureAfterACloseInsideItUndoesBoth(): void
+    {
+        $db = $this->connection();
+        $this->db->beginTransaction();
+        try {
+            $db->close($this->guard(1), function () use ($db): never {
+                $db->close($this->guard(2), fn() => $this->effect(3));
+                throw new \RuntimeException('boom');
+            });
+        } catch (\RuntimeException) {
+        }
+        $this->db->commit();
+
+        self::assertSame([], $this->effects());
+    }
+
     public function testWritesThatSwallowADeadlockAreNeverReportedAsSaved(): void
     {
         $this->prepareDeadlock();
@@ -170,7 +191,22 @@ abstract class ConnectionContract extends EngineTestCase
             self::assertTrue(EngineError::isRetryable($e), $e->getMessage());
         }
         $this->clearDeadlock();
-        self::assertSame([], $this->effects(), 'the writes are never retried');
+        self::assertSame([], $this->effects());
+    }
+
+    public function testTheWritesAreNeverRepeated(): void
+    {
+        $writes = new \ArrayObject();
+        try {
+            $this->connection()->close($this->guard(1), static function () use ($writes): never {
+                $writes->append(1);
+                throw self::serializationFailure();
+            });
+        } catch (\PDOException) {
+        }
+
+        self::assertCount(1, $writes);
+        self::assertSame([], $this->effects());
     }
 
     public function testATransactionTheEngineAlreadyUndidIsNotUsed(): void

@@ -16,7 +16,7 @@ abstract class ReadsContract extends StoreTestCase
     {
         parent::setUp();
         (void) $this->soleClaim->register($this->work, Source::iterable([
-            'done 1' => '7', 'done 2' => '7', 'in flight' => '7', 'abandoned' => '7', 'abandoned before' => '7', 'failed' => '7', 'waiting' => '7',
+            'done 1' => '7', 'done 2' => '7', 'in flight' => '7', 'abandoned' => '7', 'abandoned before' => '7', 'failed' => '7', 'failed too' => '7', 'waiting' => '7',
             'failed and in flight' => '7', 'failed and abandoned' => '7',
             'other' => 'q', 'closed' => 'all closed',
         ]));
@@ -38,7 +38,7 @@ abstract class ReadsContract extends StoreTestCase
         $claimable = $this->soleClaim->claimable($this->work);
         usort($claimable, static fn(ClaimablePartition $a, ClaimablePartition $b): int => strcmp($a->partition, $b->partition));
 
-        self::assertEquals([new ClaimablePartition('7', 5), new ClaimablePartition('q', 1)], $claimable);
+        self::assertEquals([new ClaimablePartition('7', 6), new ClaimablePartition('q', 1)], $claimable);
         self::assertSame('7', $claimable[0]->partition, 'a string, as run() expects it');
     }
 
@@ -49,7 +49,7 @@ abstract class ReadsContract extends StoreTestCase
 
         self::assertCount(3, $status);
         [$seven, $closed, $other] = $status;
-        self::assertSame(['7', 2, 2, 3, 1, 1], [$seven->partition, $seven->completed, $seven->inFlight, $seven->abandoned, $seven->failed, $seven->waiting]);
+        self::assertSame(['7', 2, 2, 3, 2, 1], [$seven->partition, $seven->completed, $seven->inFlight, $seven->abandoned, $seven->failed, $seven->waiting]);
         self::assertEqualsWithDelta(100, $seven->abandonedForSeconds, 2, 'since the oldest one');
         self::assertEquals(new PartitionStatus('all closed', 1, 0, 0, 0, 0, null), $closed);
         self::assertEquals(new PartitionStatus('q', 0, 0, 0, 0, 1, null), $other);

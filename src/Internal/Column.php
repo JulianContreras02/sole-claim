@@ -14,6 +14,6 @@ final class Column
 
     public static function text(mixed $value): string
     {
-        return is_scalar($value) ? (string) $value : throw new \UnexpectedValueException('The database returned something that is not a text.');
+        return is_string($value) ? $value : throw new \UnexpectedValueException('The database returned something that is not a text.');
     }
 }

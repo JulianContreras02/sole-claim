@@ -19,15 +19,14 @@ final readonly class SqlUnitStore implements UnitStore
     public function __construct(private Connection $db, private Dialect $dialect) {}
 
     /**
-     * @param int<1, max> $size
-     * @param int<1, max> $floor    units that may travel together whatever the times they were claimed
-     * @param list<int>   $excluded
+     * @param int       $floor    units that may travel together whatever the times they were claimed
+     * @param list<int> $excluded
      *
      * @return list<ClaimedUnit>
      *
      * @throws InvalidUsage
      */
-    public function claim(string $workload, string $partition, string $runToken, int $leaseSeconds, int $size, int $floor = 1, array $excluded = []): array
+    public function claim(string $workload, string $partition, string $runToken, int $leaseSeconds, int $size, int $floor, array $excluded): array
     {
         // Integers written in the statement: there may be more of them than parameters are allowed.
         $select = $this->dialect->sql(
@@ -61,10 +60,9 @@ final readonly class SqlUnitStore implements UnitStore
             if ($closed === 1) {
                 return true;
             }
-            // Lost to another run, or closed before by this one? The close keeps the token to tell them apart.
-            $mine = $this->db->select($this->dialect->sql(
-                "SELECT unit_key FROM {table} WHERE id = ? AND state = 'completed' AND run_token = ?",
-            ), [$id, $runToken]);
+            // Lost to another run, or closed before by this one? The close keeps the token to tell them apart: still ours, and
+            // not open.
+            $mine = $this->db->select($this->dialect->sql('SELECT unit_key FROM {table} WHERE id = ? AND run_token = ?'), [$id, $runToken]);
 
             return $mine === [] ? false : throw InvalidUsage::completedTwice(Column::text($mine[0]['unit_key']));
         }, $write);
@@ -146,7 +144,7 @@ final readonly class SqlUnitStore implements UnitStore
         $units = [];
         foreach ($rows as $i => $row) {
             $times = Column::int($row['times_claimed']);
-            if ($i >= max($floor, $size >> min($times, 30))) {
+            if ($i >= max($floor, $size >> $times)) {
                 break;
             }
             $units[] = new ClaimedUnit(Column::int($row['id']), Column::text($row['unit_key']), max(1, min($times, 2_147_483_646) + 1), Column::int($row['reclaimed']) === 1);

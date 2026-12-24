@@ -50,7 +50,7 @@ final readonly class Runner
     private function cycle(Workload $workload, string $partition, int $budgetSeconds, callable $work, Tally $tally): void
     {
         $runToken = bin2hex(random_bytes(16));
-        $size = max(1, $workload->chunkSize);
+        $size = $workload->chunkSize;
         $floor = 1;
         $failed = [];
         $start = hrtime(true);

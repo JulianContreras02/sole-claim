@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace SoleClaim\Tests\Contract;
 
+use SoleClaim\ClaimablePartition;
 use SoleClaim\Event\UnitsReclaimed;
 use SoleClaim\Event\UnitsStartedFailing;
 use SoleClaim\InvalidUsage;
+use SoleClaim\PartitionStatus;
 use SoleClaim\RunResult;
 use SoleClaim\SoleClaim;
 use SoleClaim\Source;
@@ -299,6 +301,18 @@ abstract class RunContract extends StoreTestCase
         self::assertSame(['a' => null, 'b' => null], $this->errors());
     }
 
+    public function testLostUnitsAddUp(): void
+    {
+        $this->register('a', 'b');
+
+        $result = $this->process(function (array $units): void {
+            $this->db->exec("UPDATE {$this->table} SET run_token = 'another run' WHERE unit_key = '{$units[0]->key}'");
+            self::assertFalse($units[0]->completeWithoutWriting('done'));
+        }, chunkSize: 1);
+
+        self::assertEquals(new RunResult(2, 0, 0, 0, 2), $result);
+    }
+
     // ---- fairness and size of the chunks
 
     public function testUnitsThatAlwaysFailDoNotStarveTheHealthyOnes(): void
@@ -396,7 +410,30 @@ abstract class RunContract extends StoreTestCase
         $this->register('a', 'b');
 
         self::assertEquals(new RunResult(2, 1, 1, 0, 0), $this->process(self::failing('a'), chunkSize: 1));
-        self::assertSame($boom, $this->log->context('listener')['exception'] ?? null);
+        self::assertSame($boom, $this->log->context('A listener of ' . UnitsStartedFailing::class . ' threw')['exception'] ?? null);
+    }
+
+    public function testNobodyHasToListen(): void
+    {
+        $this->register('a', 'b', 'c');
+        $past = static::onMySql() ? 'UTC_TIMESTAMP(6) - INTERVAL 9 SECOND' : "now() - interval '9 seconds'";
+        $this->db->exec("UPDATE {$this->table} SET leased_until = $past WHERE unit_key = 'b'");
+
+        $result = SoleClaim::usingPdo($this->db, $this->table)->run($this->work(), 'p', 60, static fn(array $units) => $units[0]->fail('boom'));
+
+        self::assertEquals(new RunResult(3, 0, 1, 2, 0), $result);
+    }
+
+    /** Some applications set this option, and the driver then returns every number as a text. */
+    public function testItWorksWhenTheConnectionReturnsOnlyTexts(): void
+    {
+        $this->register('a', 'b');
+        $soleClaim = SoleClaim::usingPdo(static::engine()->connect([\PDO::ATTR_STRINGIFY_FETCHES => true]), $this->table);
+
+        self::assertEquals([new ClaimablePartition('p', 2)], $soleClaim->claimable($this->work()));
+        self::assertEquals(new RunResult(2, 1, 1, 0, 0), $soleClaim->run($this->work(), 'p', 60, self::failing('a')));
+        self::assertEquals([new PartitionStatus('p', 1, 0, 0, 1, 0, null)], $soleClaim->status($this->work()));
+        self::assertSame(1, $soleClaim->register($this->work(), Source::iterable(['a' => 'p', 'c' => 'p']))->registered);
     }
 
     // ---- before starting
@@ -425,7 +462,11 @@ abstract class RunContract extends StoreTestCase
 
         $this->expectException(InvalidUsage::class);
         $this->expectExceptionMessage('run() was called inside an open transaction');
-        $this->process(static fn() => self::fail('It must not start.'));
+        try {
+            $this->process(static fn() => self::fail('It must not start.'));
+        } finally {
+            self::assertSame([], $this->log->records, 'nothing was claimed, so there is nothing to tell');
+        }
     }
 
     public function testABudgetOfNothingIsRejected(): void

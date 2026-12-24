@@ -12,6 +12,7 @@ use SoleClaim\Internal\SqlUnitStore;
 use SoleClaim\InvalidUsage;
 use SoleClaim\Source;
 use SoleClaim\Tests\Support\Background;
+use SoleClaim\Tests\Support\RecordingConnection;
 use SoleClaim\Tests\Support\StoreTestCase;
 use SoleClaim\Workload;
 
@@ -32,7 +33,7 @@ abstract class UnitStoreContract extends StoreTestCase
         $this->register('a');
         $this->age('a');
 
-        $claimed = $this->store->claim('w', 'p', 'run-1', leaseSeconds: 60, size: 10);
+        $claimed = $this->claim('run-1', 10);
 
         self::assertCount(1, $claimed);
         self::assertSame(['a', 1, false], [$claimed[0]->key, $claimed[0]->timesClaimed, $claimed[0]->reclaimed]);
@@ -40,16 +41,16 @@ abstract class UnitStoreContract extends StoreTestCase
         self::assertSame(['pending', 'run-1', 1], [$row['state'], $row['run_token'], self::int($row['times_claimed'])]);
         self::assertEqualsWithDelta(60, $this->secondsFromNow('leased_until', 'a'), 2);
         self::assertEqualsWithDelta(0, $this->secondsFromNow('last_transition_at', 'a'), 2);
-        self::assertSame([], $this->store->claim('w', 'p', 'run-2', 60, 10), 'nobody else gets it');
+        self::assertSame([], $this->claim('run-2', 10), 'nobody else gets it');
     }
 
     public function testAnExpiredLeaseIsClaimedAgainAndSaidSo(): void
     {
         $this->register('a', 'b');
-        $this->store->claim('w', 'p', 'run-1', 60, 1);
+        $this->claim('run-1', 1);
         $this->expire('a');
 
-        $claimed = $this->store->claim('w', 'p', 'run-2', 60, 10);
+        $claimed = $this->claim('run-2', 10);
 
         self::assertSame([['b', 1, false], ['a', 2, true]], array_map(static fn(ClaimedUnit $u): array => [$u->key, $u->timesClaimed, $u->reclaimed], $claimed));
     }
@@ -61,7 +62,7 @@ abstract class UnitStoreContract extends StoreTestCase
         (void) $this->soleClaim->register(new Workload('x', 10, 10, 60), Source::iterable(['other workload' => 'p']));
         $this->db->exec("UPDATE {$this->table} SET state = 'completed' WHERE unit_key = 'closed'");
 
-        self::assertSame(['mine'], self::keys($this->store->claim('w', 'p', 'run-1', 60, 10)));
+        self::assertSame(['mine'], self::keys($this->claim('run-1', 10)));
     }
 
     public function testTheLeastTriedGoFirstAndThenTheOldest(): void
@@ -69,8 +70,8 @@ abstract class UnitStoreContract extends StoreTestCase
         $this->register('tried', 'z', 'a');
         $this->db->exec("UPDATE {$this->table} SET times_claimed = 1 WHERE unit_key = 'tried'");
 
-        self::assertSame(['z', 'a'], self::keys($this->store->claim('w', 'p', 'run-1', 60, 2)));
-        self::assertSame(['tried'], self::keys($this->store->claim('w', 'p', 'run-1', 60, 2)));
+        self::assertSame(['z', 'a'], self::keys($this->claim('run-1', 2)));
+        self::assertSame(['tried'], self::keys($this->claim('run-1', 2)));
     }
 
     public function testAUnitLockedByAnotherSessionIsSkippedInsteadOfWaitedFor(): void
@@ -81,7 +82,17 @@ abstract class UnitStoreContract extends StoreTestCase
         $this->rows("SELECT id FROM {$this->table} WHERE id = ? FOR UPDATE", [$this->id('a')], $rival);
         $this->db->exec(static::onMySql() ? 'SET SESSION innodb_lock_wait_timeout = 1' : "SET lock_timeout = '1s'");
 
-        self::assertSame(['b'], self::keys($this->store->claim('w', 'p', 'run-1', 60, 10)));
+        self::assertSame(['b'], self::keys($this->claim('run-1', 10)));
+    }
+
+    public function testItLocksNoMoreUnitsThanItMayTake(): void
+    {
+        $this->register('a', 'b', 'c');
+        $connection = new RecordingConnection(new PdoConnection($this->db));
+
+        new SqlUnitStore($connection, new Dialect($connection->platform(), $this->table))->claim('w', 'p', 'run-1', 60, 2, 1, []);
+
+        self::assertSame([2], array_column($connection->selects, 2));
     }
 
     public function testExcludedUnitsAreNotClaimed(): void
@@ -89,7 +100,7 @@ abstract class UnitStoreContract extends StoreTestCase
         $this->register('a', 'b', 'c');
         $ids = [$this->id('a'), $this->id('c')];
 
-        self::assertSame(['b'], self::keys($this->store->claim('w', 'p', 'run-1', 60, 10, excluded: $ids)));
+        self::assertSame(['b'], self::keys($this->claim('run-1', 10, excluded: $ids)));
     }
 
     public function testUnitsClaimedManyTimesTravelInSmallerChunks(): void
@@ -100,7 +111,7 @@ abstract class UnitStoreContract extends StoreTestCase
             $this->register(...$keys);
             $this->db->exec("UPDATE {$this->table} SET times_claimed = $times");
 
-            self::assertCount($expected, $this->store->claim('w', 'p', 'run-1', 60, 8, $floor), "claimed $times times, floor $floor");
+            self::assertCount($expected, $this->claim('run-1', 8, $floor), "claimed $times times, floor $floor");
         }
     }
 
@@ -109,7 +120,7 @@ abstract class UnitStoreContract extends StoreTestCase
         $this->register('new 1', 'new 2', 'new 3', 'old 1', 'old 2');
         $this->db->exec("UPDATE {$this->table} SET times_claimed = 2 WHERE unit_key LIKE 'old%'");
 
-        self::assertSame(['new 1', 'new 2', 'new 3'], self::keys($this->store->claim('w', 'p', 'run-1', 60, 8)));
+        self::assertSame(['new 1', 'new 2', 'new 3'], self::keys($this->claim('run-1', 8)));
     }
 
     public function testTheCounterOfClaimsNeverOverflows(): void
@@ -117,7 +128,7 @@ abstract class UnitStoreContract extends StoreTestCase
         $this->register('a');
         $this->db->exec("UPDATE {$this->table} SET times_claimed = 2147483647");
 
-        self::assertSame(2147483647, $this->store->claim('w', 'p', 'run-1', 60, 1)[0]->timesClaimed);
+        self::assertSame(2147483647, $this->claim('run-1', 1)[0]->timesClaimed);
         self::assertSame(2147483647, self::int($this->row('a')['times_claimed']));
     }
 
@@ -127,7 +138,7 @@ abstract class UnitStoreContract extends StoreTestCase
 
         $this->expectException(InvalidUsage::class);
         $this->expectExceptionMessage('run() was called inside an open transaction');
-        $this->store->claim('w', 'p', 'run-1', 60, 10);
+        $this->claim('run-1', 10);
     }
 
     // ---- complete
@@ -152,7 +163,7 @@ abstract class UnitStoreContract extends StoreTestCase
     {
         [$a] = $this->claimed('a');
         $this->expire('a');
-        $this->store->claim('w', 'p', 'run-2', 60, 10);
+        $this->claim('run-2', 10);
 
         self::assertFalse($this->store->complete($a->id, 'run-1', 'issued', fn() => $this->effect(1)));
         self::assertSame([], $this->effects());
@@ -183,6 +194,15 @@ abstract class UnitStoreContract extends StoreTestCase
             self::assertStringContainsString('Unit "a" was already completed by this run', $e->getMessage());
         }
         self::assertSame(['first', []], [$this->row('a')['outcome'], $this->effects()]);
+    }
+
+    public function testLosingAUnitIsNotTakenForClosingAnotherOneTwice(): void
+    {
+        [$a, $b] = $this->claimed('a', 'b');
+        $this->store->complete($a->id, 'run-1', 'issued', null);
+        $this->db->exec("UPDATE {$this->table} SET run_token = 'run-2' WHERE unit_key = 'b'");
+
+        self::assertFalse($this->store->complete($b->id, 'run-1', 'issued', null));
     }
 
     /** The takeover is not committed yet when the first run tries to close: it must wait and then lose. */
@@ -216,9 +236,9 @@ abstract class UnitStoreContract extends StoreTestCase
         $this->expire('a');
 
         self::assertTrue($this->store->complete($a->id, 'run-1', 'issued', function (): void {
-            self::assertSame([], $this->storeOn(static::engine()->connect())->claim('w', 'p', 'run-2', 60, 10));
+            self::assertSame([], $this->storeOn(static::engine()->connect())->claim('w', 'p', 'run-2', 60, 10, 1, []));
         }));
-        self::assertSame([], $this->store->claim('w', 'p', 'run-2', 60, 10));
+        self::assertSame([], $this->claim('run-2', 10));
     }
 
     // ---- settle
@@ -248,7 +268,28 @@ abstract class UnitStoreContract extends StoreTestCase
         self::assertSame(['pending', null, null, 'an old one', null], [$row['state'], $row['run_token'], $row['leased_until'], $row['last_error'], $row['first_failed_at']]);
         self::assertEqualsWithDelta(0, $this->secondsFromNow('last_transition_at', 'released'), 2);
 
-        self::assertSame(['failed', 'released'], self::keys($this->store->claim('w', 'p', 'run-3', 60, 10)), 'both can be claimed at once');
+        self::assertSame(['failed', 'released'], self::keys($this->claim('run-3', 10)), 'both can be claimed at once');
+    }
+
+    public function testTheResultFollowsTheOrderOfTheUnits(): void
+    {
+        $all = $this->claimed('a', 'b', 'c');
+        $this->age('a'); // PostgreSQL writes the row again, after the others
+
+        self::assertSame(self::ids($all), $this->store->settle(self::ids($all), 'run-1', [])->released);
+    }
+
+    /** They repeat the condition by themselves: a mistake in what was read before must not touch a closed unit. */
+    public function testTheWritesOfASettlementNeverReachAClosedUnit(): void
+    {
+        $all = $this->claimed('a', 'b');
+        $connection = new RecordingConnection(new PdoConnection($this->db), function (): void {
+            $this->db->exec("UPDATE {$this->table} SET state = 'completed', outcome = 'issued'");
+        });
+
+        new SqlUnitStore($connection, new Dialect($connection->platform(), $this->table))->settle(self::ids($all), 'run-1', [$all[0]->id => 'boom']);
+
+        self::assertSame(['run-1', 'run-1', null], [$this->row('a')['run_token'], $this->row('b')['run_token'], $this->row('a')['last_error']]);
     }
 
     public function testOnlyTheFirstFailureIsNewsAndItsDateIsKept(): void
@@ -256,7 +297,7 @@ abstract class UnitStoreContract extends StoreTestCase
         [$a] = $this->claimed('a');
         self::assertSame([['first', [$a->id]]], $this->store->settle([$a->id], 'run-1', [$a->id => 'first'])->startedFailing);
         $this->age('a', 'first_failed_at');
-        $this->store->claim('w', 'p', 'run-2', 60, 1);
+        $this->claim('run-2', 1);
 
         $settlement = $this->store->settle([$a->id], 'run-2', [$a->id => 'second']);
 
@@ -325,6 +366,13 @@ abstract class UnitStoreContract extends StoreTestCase
         return new SqlUnitStore($connection, new Dialect($connection->platform(), $this->table));
     }
 
+    /** @param list<int> $excluded
+     *  @return list<ClaimedUnit> */
+    private function claim(string $runToken, int $size, int $floor = 1, array $excluded = []): array
+    {
+        return $this->store->claim('w', 'p', $runToken, 60, $size, $floor, $excluded);
+    }
+
     private function register(string ...$keys): void
     {
         foreach ($keys as $key) { // one by one: a registration sorts by key, and here the order of the ids matters
@@ -337,7 +385,7 @@ abstract class UnitStoreContract extends StoreTestCase
     {
         $this->register(...$keys);
 
-        return $this->store->claim('w', 'p', 'run-1', 60, 100);
+        return $this->claim('run-1', 100);
     }
 
     /** @return array<string, mixed> */
