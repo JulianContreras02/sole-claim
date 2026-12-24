@@ -580,7 +580,8 @@ abstract class RunContract extends StoreTestCase
         }));
     }
 
-    private function killOwnSession(): void
+    /** And with it, any way to reach the database. */
+    protected function killOwnSession(): void
     {
         $id = $this->rows(static::onMySql() ? 'SELECT CONNECTION_ID() AS id' : 'SELECT pg_backend_pid() AS id')[0]['id'];
         self::assertIsInt($id);

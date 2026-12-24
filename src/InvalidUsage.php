@@ -43,6 +43,13 @@ final class InvalidUsage extends \LogicException implements SoleClaimException
     }
 
     /** @internal */
+    public static function transactionUnknownToLaravel(): self
+    {
+        return new self('Unit::complete() was called inside a transaction that Laravel does not know, so it cannot keep the unit and your writes together if the connection is lost. '
+            . 'Open it with DB::transaction() and not with a BEGIN of your own.');
+    }
+
+    /** @internal */
     public static function cannotUndo(\Throwable $previous): self
     {
         return new self('The writes passed to Unit::complete() failed and could not be undone, because a result without a buffer was still being read. '

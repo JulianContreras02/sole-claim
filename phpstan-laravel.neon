@@ -13,3 +13,4 @@ parameters:
   paths:
     - src/Laravel
     - examples/laravel
+    - tests/Laravel

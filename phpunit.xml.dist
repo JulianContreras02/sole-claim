@@ -17,6 +17,12 @@
         <testsuite name="pgsql">
             <directory>tests/PgSql</directory>
         </testsuite>
+        <testsuite name="laravel-mysql">
+            <directory>tests/Laravel/MySql</directory>
+        </testsuite>
+        <testsuite name="laravel-pgsql">
+            <directory>tests/Laravel/PgSql</directory>
+        </testsuite>
     </testsuites>
     <source>
         <include>

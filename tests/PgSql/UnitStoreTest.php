@@ -7,7 +7,7 @@ namespace SoleClaim\Tests\PgSql;
 use SoleClaim\Tests\Contract\UnitStoreContract;
 use SoleClaim\Tests\Support\Engine;
 
-final class UnitStoreTest extends UnitStoreContract
+class UnitStoreTest extends UnitStoreContract
 {
     protected static function engine(): Engine
     {

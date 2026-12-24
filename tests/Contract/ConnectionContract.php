@@ -27,7 +27,7 @@ abstract class ConnectionContract extends EngineTestCase
     {
         $db = $this->connection();
 
-        self::assertSame(2, $db->execute("INSERT INTO {$this->table}_effects (id, note) VALUES (?, ?), (?, ?)", [1, 'a', 2, null]));
+        self::assertSame(2, $db->ownTransaction('test', fn(): int => $db->execute("INSERT INTO {$this->table}_effects (id, note) VALUES (?, ?), (?, ?)", [1, 'a', 2, null])));
         self::assertSame([['note' => 'a'], ['note' => null]], $db->select("SELECT note FROM {$this->table}_effects ORDER BY id"));
     }
 

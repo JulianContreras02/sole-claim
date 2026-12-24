@@ -10,7 +10,7 @@ use SoleClaim\Tests\Contract\ConnectionContract;
 use SoleClaim\Tests\Support\Engine;
 
 /** Without a buffer, MySQL refuses every statement, also a rollback, until the last row of the previous one is read. */
-final class ConnectionTest extends ConnectionContract
+class ConnectionTest extends ConnectionContract
 {
     private ?\PDOStatement $halfRead = null;
 

@@ -7,7 +7,7 @@ namespace SoleClaim\Tests\PgSql;
 use SoleClaim\Tests\Contract\ConnectionContract;
 use SoleClaim\Tests\Support\Engine;
 
-final class ConnectionTest extends ConnectionContract
+class ConnectionTest extends ConnectionContract
 {
     protected static function engine(): Engine
     {
