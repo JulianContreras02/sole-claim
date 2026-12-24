@@ -109,4 +109,11 @@ final class InvalidUsage extends \LogicException implements SoleClaimException
     {
         return new self('PDO must throw its errors: set PDO::ATTR_ERRMODE to PDO::ERRMODE_EXCEPTION.');
     }
+
+    /** @internal */
+    public static function notUtf8(string $used): self
+    {
+        return new self("The connection must use UTF-8, and it uses \"$used\": different keys could be registered as the same unit. "
+            . 'On MySQL add charset=utf8mb4 to the DSN; on PostgreSQL, set client_encoding to UTF8.');
+    }
 }

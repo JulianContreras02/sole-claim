@@ -7,7 +7,9 @@ namespace SoleClaim;
 use Psr\EventDispatcher\EventDispatcherInterface;
 use Psr\Log\LoggerInterface;
 use SoleClaim\Internal\Connection;
+use SoleClaim\Internal\Dialect;
 use SoleClaim\Internal\PdoConnection;
+use SoleClaim\Internal\SqlRegistrar;
 
 /**
  * Entry point: register units of work, claim and process them, and read their status.
@@ -16,9 +18,13 @@ use SoleClaim\Internal\PdoConnection;
  */
 final class SoleClaim
 {
+    private readonly Dialect $dialect;
+
+    private bool $charsetChecked = false;
+
     /** @internal Use {@see self::usingPdo()}, or let the Laravel container inject it. */
     public function __construct(
-        Connection $connection, // @phpstan-ignore constructor.unusedParameter (signature only)
+        private readonly Connection $connection,
         string $table = 'work_units',
         ?LoggerInterface $logger = null, // @phpstan-ignore constructor.unusedParameter (signature only)
         ?EventDispatcherInterface $events = null, // @phpstan-ignore constructor.unusedParameter (signature only)
@@ -26,6 +32,7 @@ final class SoleClaim
         if (preg_match('/\A[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)?\z/', $table) !== 1) {
             throw InvalidUsage::badText("The table name \"$table\"", 'must be made of letters, digits and "_", with an optional schema before a dot');
         }
+        $this->dialect = new Dialect($connection->platform(), $table);
     }
 
     /**
@@ -59,11 +66,16 @@ final class SoleClaim
      *
      * @phpstan-impure
      */
-    // @phpstan-ignore throws.unusedType (signature only; remove when implemented)
     #[\NoDiscard('it lists the rows that could NOT be registered: check $result->invalid')]
     public function register(Workload $workload, Source $source, ?int $limit = null): Registration
     {
-        throw new \LogicException('Not implemented');
+        // @phpstan-ignore smaller.alwaysFalse, booleanAnd.alwaysFalse (the type is only a PHPDoc promise)
+        if ($limit !== null && $limit < 1) {
+            throw InvalidUsage::outOfRange('limit', $limit, 1, null);
+        }
+        $this->checkCharset();
+
+        return new SqlRegistrar($this->connection, $this->dialect)->register($workload->name, $source, $limit);
     }
 
     /**
@@ -114,5 +126,25 @@ final class SoleClaim
     public function status(Workload $workload): array
     {
         throw new \LogicException('Not implemented');
+    }
+
+    /**
+     * Through another encoding, two different keys may come back from the server as the same "??". Not checked when built,
+     * because in Laravel the connection is resolved later.
+     *
+     * @throws InvalidUsage
+     */
+    private function checkCharset(): void
+    {
+        if ($this->charsetChecked) {
+            return;
+        }
+        $used = $this->connection->select($this->dialect->mysql
+            ? "SELECT CONCAT_WS(',', @@character_set_client, @@character_set_connection, @@character_set_results) AS charset"
+            : "SELECT current_setting('client_encoding') AS charset")[0]['charset'];
+        if ($used !== ($this->dialect->mysql ? 'utf8mb4,utf8mb4,utf8mb4' : 'UTF8')) {
+            throw InvalidUsage::notUtf8(is_string($used) ? $used : 'unknown');
+        }
+        $this->charsetChecked = true;
     }
 }
