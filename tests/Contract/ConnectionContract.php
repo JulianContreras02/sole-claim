@@ -6,8 +6,8 @@ namespace SoleClaim\Tests\Contract;
 
 use SoleClaim\Internal\Connection;
 use SoleClaim\Internal\EngineError;
-use SoleClaim\Internal\PdoConnection;
 use SoleClaim\Internal\Platform;
+use SoleClaim\Internal\SqlConnection;
 use SoleClaim\InvalidUsage;
 use SoleClaim\Tests\Support\EngineTestCase;
 
@@ -15,7 +15,7 @@ abstract class ConnectionContract extends EngineTestCase
 {
     protected function connection(): Connection
     {
-        return new PdoConnection($this->db);
+        return $this->connectionOn($this->db);
     }
 
     public function testItKnowsItsEngine(): void
@@ -84,24 +84,24 @@ abstract class ConnectionContract extends EngineTestCase
 
     public function testInsideATransactionOfTheUserNothingIsCommittedOnItsOwn(): void
     {
-        $this->db->beginTransaction();
+        $this->begin();
         $this->effect(1);
 
         self::assertTrue($this->connection()->close($this->guard(2), fn() => $this->effect(3)));
         self::assertTrue($this->db->inTransaction());
         self::assertSame([], $this->effects());
 
-        $this->db->commit();
+        $this->commit();
         self::assertSame([1, 2, 3], $this->effects());
     }
 
     /** PostgreSQL slows down when a transaction piles up savepoints. */
     public function testNoSavepointIsLeftInATransactionOfTheUser(): void
     {
-        $this->db->beginTransaction();
+        $this->begin();
         foreach ([[true, null], [true, static fn() => null], [false, null]] as $i => [$won, $write]) {
             $this->connection()->close(static fn(): bool => $won, $write);
-            $last = new \ReflectionProperty(PdoConnection::class, 'savepoints')->getValue();
+            $last = new \ReflectionProperty(SqlConnection::class, 'savepoints')->getValue();
             self::assertIsInt($last);
             $this->db->exec('SAVEPOINT of_the_user');
             try {
@@ -111,20 +111,20 @@ abstract class ConnectionContract extends EngineTestCase
                 $this->db->exec('ROLLBACK TO SAVEPOINT of_the_user');
             }
         }
-        $this->db->rollBack();
+        $this->rollBack();
         self::assertFalse($this->db->inTransaction());
     }
 
     public function testInsideATransactionOfTheUserAFailureOnlyUndoesTheClose(): void
     {
-        $this->db->beginTransaction();
+        $this->begin();
         $this->effect(1);
         try {
             $this->connection()->close($this->guard(2), static fn() => throw new \RuntimeException('boom'));
             self::fail('It must throw.');
         } catch (\RuntimeException) {
         }
-        $this->db->commit();
+        $this->commit();
 
         self::assertSame([1], $this->effects());
     }
@@ -147,7 +147,7 @@ abstract class ConnectionContract extends EngineTestCase
     public function testAFailureAfterACloseInsideItUndoesBoth(): void
     {
         $db = $this->connection();
-        $this->db->beginTransaction();
+        $this->begin();
         try {
             $db->close($this->guard(1), function () use ($db): never {
                 $db->close($this->guard(2), fn() => $this->effect(3));
@@ -155,7 +155,7 @@ abstract class ConnectionContract extends EngineTestCase
             });
         } catch (\RuntimeException) {
         }
-        $this->db->commit();
+        $this->commit();
 
         self::assertSame([], $this->effects());
     }
@@ -174,7 +174,7 @@ abstract class ConnectionContract extends EngineTestCase
     public function testAFailureAfterACloseOfAnotherObjectUndoesBoth(): void
     {
         [$one, $another] = [$this->connection(), $this->connection()];
-        $this->db->beginTransaction();
+        $this->begin();
         $this->effect(1);
         try {
             $one->close($this->guard(2), function () use ($another): never {
@@ -183,7 +183,7 @@ abstract class ConnectionContract extends EngineTestCase
             });
         } catch (\RuntimeException) {
         }
-        $this->db->commit();
+        $this->commit();
 
         self::assertSame([1], $this->effects());
     }
@@ -192,7 +192,7 @@ abstract class ConnectionContract extends EngineTestCase
     public function testIfTheCloseCannotBeUndoneAloneTheWholeTransactionGoes(): void
     {
         $boom = new \RuntimeException('boom');
-        $this->db->beginTransaction();
+        $this->begin();
         $this->effect(1);
         $this->db->exec('SAVEPOINT of_the_user');
         try {
@@ -297,7 +297,7 @@ abstract class ConnectionContract extends EngineTestCase
     public function testATransactionTheEngineAlreadyUndidIsNotUsed(): void
     {
         $this->prepareDeadlock();
-        $this->db->beginTransaction();
+        $this->begin();
         try {
             $this->sufferDeadlock();
         } catch (\PDOException) {
@@ -360,7 +360,7 @@ abstract class ConnectionContract extends EngineTestCase
     public function testTheGuardIsNotRepeatedInsideATransactionOfTheUser(): void
     {
         $guards = 0;
-        $this->db->beginTransaction();
+        $this->begin();
         try {
             $this->connection()->close(static function () use (&$guards): never {
                 $guards++;
@@ -392,7 +392,7 @@ abstract class ConnectionContract extends EngineTestCase
 
     public function testAnOwnTransactionRefusesToRunInsideAnother(): void
     {
-        $this->db->beginTransaction();
+        $this->begin();
 
         $this->expectException(InvalidUsage::class);
         $this->expectExceptionMessage('register() was called inside an open transaction');
@@ -436,7 +436,7 @@ abstract class ConnectionContract extends EngineTestCase
         $db = $this->connection();
         self::assertFalse($db->abandonOpenTransaction());
 
-        $this->db->beginTransaction();
+        $this->begin();
         $this->effect(1);
 
         self::assertTrue($db->abandonOpenTransaction());

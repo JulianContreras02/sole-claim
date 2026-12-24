@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace SoleClaim\Tests\Contract;
 
-use SoleClaim\Internal\PdoConnection;
 use SoleClaim\InvalidRow;
 use SoleClaim\InvalidUsage;
 use SoleClaim\Registration;
@@ -135,7 +134,7 @@ abstract class RegisterContract extends StoreTestCase
 
     public function testItAsksOnlyForTheInvalidRowsItReturnsAndOneMore(): void
     {
-        $connection = new RecordingConnection(new PdoConnection($this->db));
+        $connection = new RecordingConnection($this->connectionOn($this->db));
 
         (void) new SoleClaim($connection, $this->table)->register($this->work, $this->literal(array_fill(0, 150, ['', 'p'])));
 
@@ -202,7 +201,7 @@ abstract class RegisterContract extends StoreTestCase
 
     public function testTheEncodingIsCheckedOnlyOnce(): void
     {
-        $connection = new RecordingConnection(new PdoConnection($this->db));
+        $connection = new RecordingConnection($this->connectionOn($this->db));
         $soleClaim = new SoleClaim($connection, $this->table);
         $soleClaim->claimable($this->work);
         $soleClaim->claimable($this->work);
@@ -213,7 +212,7 @@ abstract class RegisterContract extends StoreTestCase
     public function testLosingEveryRoundToAQuickerProcessIsNotAnError(): void
     {
         $quicker = $this->on(static::engine()->connect());
-        $connection = new RecordingConnection(new PdoConnection($this->db), function (string $sql) use ($quicker): void {
+        $connection = new RecordingConnection($this->connectionOn($this->db), function (string $sql) use ($quicker): void {
             if (str_contains($sql, 'ORDER BY s.sort_key') && count($this->stored()) < 2) {
                 (void) $quicker->register($this->work, Source::iterable(['a' => 'theirs', 'b' => 'theirs']), limit: 1);
             }
@@ -254,7 +253,7 @@ abstract class RegisterContract extends StoreTestCase
 
     public function testItRefusesToRunInsideATransaction(): void
     {
-        $this->db->beginTransaction();
+        $this->begin();
 
         $this->expectException(InvalidUsage::class);
         $this->expectExceptionMessage('register() was called inside an open transaction');

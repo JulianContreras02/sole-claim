@@ -11,7 +11,6 @@ use SoleClaim\Event\UnitsStartedFailing;
 use SoleClaim\InvalidUsage;
 use SoleClaim\PartitionStatus;
 use SoleClaim\RunResult;
-use SoleClaim\SoleClaim;
 use SoleClaim\Source;
 use SoleClaim\Tests\Support\Events;
 use SoleClaim\Tests\Support\Log;
@@ -226,7 +225,7 @@ abstract class RunContract extends StoreTestCase
         $this->register('a', 'b');
 
         $e = $this->thrownBy(function (array $units): void {
-            $this->db->beginTransaction();
+            $this->begin();
             self::assertTrue($units[0]->complete('done', fn() => $this->effect(1)));
             $units[1]->fail('boom');
         });
@@ -242,9 +241,9 @@ abstract class RunContract extends StoreTestCase
         $this->register('a');
 
         $e = $this->thrownBy(function (array $units): void {
-            $this->db->beginTransaction();
+            $this->begin();
             self::assertTrue($units[0]->completeWithoutWriting('done'));
-            $this->db->rollBack();
+            $this->rollBack();
         });
 
         self::assertInstanceOf(InvalidUsage::class, $e);
@@ -258,7 +257,7 @@ abstract class RunContract extends StoreTestCase
         $boom = new \RuntimeException('boom');
 
         self::assertSame($boom, $this->thrownBy(function (array $units) use ($boom): void {
-            $this->db->beginTransaction();
+            $this->begin();
             self::assertTrue($units[0]->complete('done', fn() => $this->effect(1)));
             throw $boom;
         }));
@@ -442,7 +441,7 @@ abstract class RunContract extends StoreTestCase
                 throw new \RuntimeException('disk full');
             }
         };
-        $soleClaim = SoleClaim::usingPdo($this->db, $this->table, $logger);
+        $soleClaim = $this->on($this->db, $logger);
 
         $result = $soleClaim->run($this->work(), 'p', 60, static fn(array $units) => $units[0]->fail('boom')); // "b" is released, and logged
         self::assertEquals(new RunResult(2, 0, 1, 1, 0), $result);
@@ -464,11 +463,11 @@ abstract class RunContract extends StoreTestCase
         $past = static::onMySql() ? 'UTC_TIMESTAMP(6) - INTERVAL 9 SECOND' : "now() - interval '9 seconds'";
         $this->db->exec("UPDATE {$this->table} SET leased_until = $past WHERE unit_key = 'b'");
 
-        $result = SoleClaim::usingPdo($this->db, $this->table)->run($this->work(), 'p', 60, static fn(array $units) => $units[0]->fail('boom'));
+        $result = $this->soleClaim->run($this->work(), 'p', 60, static fn(array $units) => $units[0]->fail('boom'));
 
         self::assertEquals(new RunResult(3, 0, 1, 2, 0), $result);
 
-        SoleClaim::usingPdo($this->db, $this->table, $this->log)->run($this->work(), 'p', 60, static fn(array $units) => array_walk($units, static fn(Unit $unit) => $unit->fail('boom')));
+        $this->on($this->db, $this->log)->run($this->work(), 'p', 60, static fn(array $units) => array_walk($units, static fn(Unit $unit) => $unit->fail('boom')));
         self::assertNull($this->log->context('listener'));
     }
 
@@ -476,7 +475,7 @@ abstract class RunContract extends StoreTestCase
     public function testItWorksWhenTheConnectionReturnsOnlyTexts(): void
     {
         $this->register('a', 'b');
-        $soleClaim = SoleClaim::usingPdo(static::engine()->connect([\PDO::ATTR_STRINGIFY_FETCHES => true]), $this->table);
+        $soleClaim = $this->on(static::engine()->connect([\PDO::ATTR_STRINGIFY_FETCHES => true]));
 
         self::assertEquals([new ClaimablePartition('p', 2)], $soleClaim->claimable($this->work()));
         self::assertEquals(new RunResult(2, 1, 1, 0, 0), $soleClaim->run($this->work(), 'p', 60, self::failing('a')));
@@ -538,7 +537,7 @@ abstract class RunContract extends StoreTestCase
     public function testItRefusesToStartInsideATransaction(): void
     {
         $this->register('a');
-        $this->db->beginTransaction();
+        $this->begin();
 
         $this->expectException(InvalidUsage::class);
         $this->expectExceptionMessage('run() was called inside an open transaction');
@@ -593,7 +592,7 @@ abstract class RunContract extends StoreTestCase
     {
         $this->log = new Log();
         $this->events = $events;
-        $this->soleClaim = SoleClaim::usingPdo($this->db, $this->table, $this->log, $events);
+        $this->soleClaim = $this->on($this->db, $this->log, $events);
     }
 
     /** @param int<1, 1000> $chunkSize */

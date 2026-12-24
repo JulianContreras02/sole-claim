@@ -24,7 +24,7 @@ final class ConnectionTest extends ConnectionContract
         $this->db->setAttribute(Mysql::ATTR_USE_BUFFERED_QUERY, false);
         foreach ([true, false] as $joined) {
             if ($joined) {
-                $this->db->beginTransaction();
+                $this->begin();
             }
             try {
                 $this->connection()->close($this->guard(1), $this->failHalfRead(...));
@@ -35,7 +35,7 @@ final class ConnectionTest extends ConnectionContract
             $this->release();
             self::assertSame($joined, $this->db->inTransaction());
             if ($joined) {
-                $this->db->commit();
+                $this->commit();
             }
             self::assertSame([], $this->effects());
             self::assertEquals(false, $this->db->getAttribute(Mysql::ATTR_USE_BUFFERED_QUERY), 'the option of the user comes back');
@@ -62,7 +62,7 @@ final class ConnectionTest extends ConnectionContract
     public function testACloseThatCannotStartLeavesTheTransactionOfTheUserAlone(): void
     {
         $this->db->setAttribute(Mysql::ATTR_USE_BUFFERED_QUERY, false);
-        $this->db->beginTransaction();
+        $this->begin();
         $this->effect(1);
         $this->readHalf();
         try {
@@ -72,7 +72,7 @@ final class ConnectionTest extends ConnectionContract
             self::assertStringContainsString('2014', $e->getMessage());
         }
         $this->release();
-        $this->db->commit();
+        $this->commit();
 
         self::assertSame([1], $this->effects());
     }

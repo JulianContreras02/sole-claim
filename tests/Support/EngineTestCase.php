@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace SoleClaim\Tests\Support;
 
 use PHPUnit\Framework\TestCase;
+use SoleClaim\Internal\Connection;
+use SoleClaim\Internal\PdoSession;
+use SoleClaim\Internal\SqlConnection;
 
 /** Tests against a real engine. Each contract runs once per engine, through a subclass in tests/MySql and another in tests/PgSql. */
 abstract class EngineTestCase extends TestCase
@@ -33,6 +36,28 @@ abstract class EngineTestCase extends TestCase
     protected static function onMySql(): bool
     {
         return static::engine() === Engine::MySql;
+    }
+
+    /** How the library reaches the database. The tests of the bridge go through Laravel. */
+    protected function connectionOn(\PDO $db): Connection
+    {
+        return new SqlConnection(new PdoSession($db));
+    }
+
+    /** A transaction of the user, on $this->db. */
+    protected function begin(): void
+    {
+        $this->db->beginTransaction();
+    }
+
+    protected function commit(): void
+    {
+        $this->db->commit();
+    }
+
+    protected function rollBack(): void
+    {
+        $this->db->rollBack();
     }
 
     /**

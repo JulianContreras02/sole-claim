@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace SoleClaim\Tests\Support;
 
+use Psr\EventDispatcher\EventDispatcherInterface;
+use Psr\Log\LoggerInterface;
 use SoleClaim\SoleClaim;
 use SoleClaim\Source;
 use SoleClaim\Workload;
@@ -24,9 +26,9 @@ abstract class StoreTestCase extends EngineTestCase
         $this->work = new Workload('w', chunkSize: 10, worstChunkSeconds: 10, leaseSeconds: 60);
     }
 
-    protected function on(\PDO $db): SoleClaim
+    protected function on(\PDO $db, ?LoggerInterface $logger = null, ?EventDispatcherInterface $events = null): SoleClaim
     {
-        return SoleClaim::usingPdo($db, $this->table);
+        return SoleClaim::usingPdo($db, $this->table, $logger, $events);
     }
 
     /**

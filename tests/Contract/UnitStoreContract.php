@@ -7,7 +7,6 @@ namespace SoleClaim\Tests\Contract;
 use SoleClaim\Internal\ClaimedUnit;
 use SoleClaim\Internal\Dialect;
 use SoleClaim\Internal\EngineError;
-use SoleClaim\Internal\PdoConnection;
 use SoleClaim\Internal\Settlement;
 use SoleClaim\Internal\SqlUnitStore;
 use SoleClaim\InvalidUsage;
@@ -89,7 +88,7 @@ abstract class UnitStoreContract extends StoreTestCase
     public function testItLocksNoMoreUnitsThanItMayTake(): void
     {
         $this->register('a', 'b', 'c');
-        $connection = new RecordingConnection(new PdoConnection($this->db));
+        $connection = new RecordingConnection($this->connectionOn($this->db));
 
         new SqlUnitStore($connection, new Dialect($connection->platform(), $this->table))->claim('w', 'p', 'run-1', 60, 2, 1, []);
 
@@ -135,7 +134,7 @@ abstract class UnitStoreContract extends StoreTestCase
 
     public function testClaimRefusesToRunInsideATransaction(): void
     {
-        $this->db->beginTransaction();
+        $this->begin();
 
         $this->expectException(InvalidUsage::class);
         $this->expectExceptionMessage('run() was called inside an open transaction');
@@ -212,7 +211,7 @@ abstract class UnitStoreContract extends StoreTestCase
     {
         [$a] = $this->claimed('a');
         $this->db->exec(static::onMySql() ? 'SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ' : 'SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL REPEATABLE READ');
-        $this->db->beginTransaction();
+        $this->begin();
         $this->row('a');
         static::engine()->connect()->exec("UPDATE {$this->table} SET run_token = 'run-2' WHERE id = {$a->id}");
         try {
@@ -222,7 +221,7 @@ abstract class UnitStoreContract extends StoreTestCase
             self::assertFalse(static::onMySql(), $e->getMessage());
             self::assertTrue(EngineError::isRetryable($e), 'PostgreSQL asks to repeat the whole transaction');
         }
-        $this->db->rollBack();
+        $this->rollBack();
     }
 
     public function testACloseThatCrossesATakeoverLoses(): void
@@ -306,7 +305,7 @@ abstract class UnitStoreContract extends StoreTestCase
     public function testTheWritesOfASettlementNeverReachAClosedUnit(): void
     {
         $all = $this->claimed('a', 'b');
-        $connection = new RecordingConnection(new PdoConnection($this->db), function (string $sql): void {
+        $connection = new RecordingConnection($this->connectionOn($this->db), function (string $sql): void {
             if (str_contains($sql, 'FOR UPDATE')) {
                 $this->db->exec("UPDATE {$this->table} SET state = 'completed', outcome = 'issued'");
             }
@@ -387,7 +386,7 @@ abstract class UnitStoreContract extends StoreTestCase
         [$a] = $this->claimed('a');
         $rival = static::engine()->connect();
         $lose = fn() => $rival->exec("UPDATE {$this->table} SET run_token = 'run-2' WHERE id = {$a->id} AND run_token = 'run-1'");
-        $connection = new RecordingConnection(new PdoConnection($this->db), static function (string $sql) use ($lose): void {
+        $connection = new RecordingConnection($this->connectionOn($this->db), static function (string $sql) use ($lose): void {
             if (! str_contains($sql, 'FOR UPDATE')) {
                 $lose();
             }
@@ -427,7 +426,7 @@ abstract class UnitStoreContract extends StoreTestCase
 
     private function storeOn(\PDO $db): SqlUnitStore
     {
-        $connection = new PdoConnection($db);
+        $connection = $this->connectionOn($db);
 
         return new SqlUnitStore($connection, new Dialect($connection->platform(), $this->table));
     }

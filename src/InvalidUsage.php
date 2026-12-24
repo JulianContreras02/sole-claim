@@ -29,6 +29,13 @@ final class InvalidUsage extends \LogicException implements SoleClaimException
     }
 
     /** @internal */
+    public static function transactionLeftOpenByWrite(): self
+    {
+        return new self('The closure passed to Unit::complete() opened another transaction and did not end it. Nothing was saved. '
+            . 'Commit it before the closure returns or, better, remove it: the closure already runs in one.');
+    }
+
+    /** @internal */
     public static function transactionAlreadyGone(?\Throwable $previous = null): self
     {
         return new self('The database already rolled back the transaction around Unit::complete(): an earlier error was caught inside it. '

@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace SoleClaim\Tests\Contract;
 
-use SoleClaim\Internal\PdoConnection;
 use SoleClaim\Registration;
 use SoleClaim\SoleClaim;
 use SoleClaim\Source;
@@ -85,7 +84,7 @@ abstract class QueryPlanContract extends StoreTestCase
     /** @param \Closure(SoleClaim): mixed $operation */
     private function planOf(string $mark, \Closure $operation): string
     {
-        $connection = new RecordingConnection(new PdoConnection($this->db));
+        $connection = new RecordingConnection($this->connectionOn($this->db));
         $operation(new SoleClaim($connection, $this->table));
         foreach ($connection->selects as [$sql, $params]) {
             if (str_contains($sql, $mark)) {

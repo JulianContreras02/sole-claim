@@ -57,7 +57,7 @@ abstract class ReadsContract extends StoreTestCase
 
     public function testBothMayBeReadInsideATransaction(): void
     {
-        $this->db->beginTransaction();
+        $this->begin();
 
         self::assertCount(2, $this->soleClaim->claimable($this->work));
         self::assertCount(3, $this->soleClaim->status($this->work));

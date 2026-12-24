@@ -8,9 +8,10 @@ use Psr\EventDispatcher\EventDispatcherInterface;
 use Psr\Log\LoggerInterface;
 use SoleClaim\Internal\Connection;
 use SoleClaim\Internal\Dialect;
-use SoleClaim\Internal\PdoConnection;
+use SoleClaim\Internal\PdoSession;
 use SoleClaim\Internal\Reporter;
 use SoleClaim\Internal\Runner;
+use SoleClaim\Internal\SqlConnection;
 use SoleClaim\Internal\SqlReader;
 use SoleClaim\Internal\SqlRegistrar;
 use SoleClaim\Internal\SqlUnitStore;
@@ -53,7 +54,7 @@ final class SoleClaim
         ?LoggerInterface $logger = null,
         ?EventDispatcherInterface $events = null,
     ): self {
-        return new self(new PdoConnection($pdo), $table, $logger, $events);
+        return new self(new SqlConnection(new PdoSession($pdo)), $table, $logger, $events);
     }
 
     /**
