@@ -306,8 +306,10 @@ abstract class UnitStoreContract extends StoreTestCase
     public function testTheWritesOfASettlementNeverReachAClosedUnit(): void
     {
         $all = $this->claimed('a', 'b');
-        $connection = new RecordingConnection(new PdoConnection($this->db), function (): void {
-            $this->db->exec("UPDATE {$this->table} SET state = 'completed', outcome = 'issued'");
+        $connection = new RecordingConnection(new PdoConnection($this->db), function (string $sql): void {
+            if (str_contains($sql, 'FOR UPDATE')) {
+                $this->db->exec("UPDATE {$this->table} SET state = 'completed', outcome = 'issued'");
+            }
         });
 
         new SqlUnitStore($connection, new Dialect($connection->platform(), $this->table))->settle(self::ids($all), 'run-1', [$all[0]->id => 'boom']);
@@ -378,6 +380,23 @@ abstract class UnitStoreContract extends StoreTestCase
 
         self::assertSame([[$lost->id], [$mine->id]], [$settlement->lost, $settlement->failed]);
         self::assertSame('boom', $this->row('b')['last_error']);
+    }
+
+    public function testAUnitLostWhileItIsBeingSettledStaysWithItsNewRun(): void
+    {
+        [$a] = $this->claimed('a');
+        $rival = static::engine()->connect();
+        $lose = fn() => $rival->exec("UPDATE {$this->table} SET run_token = 'run-2' WHERE id = {$a->id} AND run_token = 'run-1'");
+        $connection = new RecordingConnection(new PdoConnection($this->db), static function (string $sql) use ($lose): void {
+            if (! str_contains($sql, 'FOR UPDATE')) {
+                $lose();
+            }
+        });
+
+        $settlement = new SqlUnitStore($connection, new Dialect($connection->platform(), $this->table))->settle([$a->id], 'run-1', [$a->id => 'boom']);
+
+        self::assertSame([[$a->id], []], [$settlement->lost, $settlement->failed]);
+        self::assertSame(['run-2', null], [$this->row('a')['run_token'], $this->row('a')['last_error']]);
     }
 
     public function testAChunkLostAsAWholeIsSettledToo(): void
