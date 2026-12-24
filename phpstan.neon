@@ -15,3 +15,4 @@ parameters:
   excludePaths:
     - src/Laravel
     - tests/Laravel
+    - tests/Guarantees

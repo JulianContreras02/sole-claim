@@ -17,3 +17,4 @@ parameters:
     - resources/migrations
     - examples/laravel
     - tests/Laravel
+    - tests/Guarantees
