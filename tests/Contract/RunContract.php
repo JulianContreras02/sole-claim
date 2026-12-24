@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace SoleClaim\Tests\Contract;
 
+use Psr\Log\AbstractLogger;
 use SoleClaim\ClaimablePartition;
 use SoleClaim\Event\UnitsReclaimed;
 use SoleClaim\Event\UnitsStartedFailing;
@@ -301,6 +302,22 @@ abstract class RunContract extends StoreTestCase
         self::assertSame(['a' => null, 'b' => null], $this->errors());
     }
 
+    /** Its external call was already repeated once: this run must not repeat it again and again. */
+    public function testALostUnitIsNotClaimedAgainByTheSameRun(): void
+    {
+        $this->register('a');
+        $calls = 0;
+
+        $result = $this->soleClaim->run($this->work(), 'p', budgetSeconds: 1, work: function (array $units) use (&$calls): void {
+            $calls++;
+            $this->db->exec("UPDATE {$this->table} SET run_token = NULL, leased_until = NULL");
+            self::assertFalse($units[0]->completeWithoutWriting('done'));
+        });
+
+        self::assertSame(1, $calls);
+        self::assertEquals(new RunResult(1, 0, 0, 0, 1), $result);
+    }
+
     public function testLostUnitsAddUp(): void
     {
         $this->register('a', 'b');
@@ -413,6 +430,34 @@ abstract class RunContract extends StoreTestCase
         self::assertSame($boom, $this->log->context('A listener of ' . UnitsStartedFailing::class . ' threw')['exception'] ?? null);
     }
 
+    public function testALoggerThatFailsNeverHidesTheResultOrTheError(): void
+    {
+        $this->register('a', 'b');
+        $logger = new class extends AbstractLogger {
+            public int $calls = 0;
+
+            public function log($level, string|\Stringable $message, array $context = []): void
+            {
+                $this->calls++;
+                throw new \RuntimeException('disk full');
+            }
+        };
+        $soleClaim = SoleClaim::usingPdo($this->db, $this->table, $logger);
+
+        $result = $soleClaim->run($this->work(), 'p', 60, static fn(array $units) => $units[0]->fail('boom')); // "b" is released, and logged
+        self::assertEquals(new RunResult(2, 0, 1, 1, 0), $result);
+        self::assertSame(1, $logger->calls);
+
+        $boom = new \DomainException('boom');
+        try {
+            $soleClaim->run($this->work(), 'p', 60, static fn() => throw $boom);
+            self::fail('It must throw.');
+        } catch (\DomainException $e) {
+            self::assertSame($boom, $e);
+        }
+        self::assertSame(2, $logger->calls);
+    }
+
     public function testNobodyHasToListen(): void
     {
         $this->register('a', 'b', 'c');
@@ -456,6 +501,23 @@ abstract class RunContract extends StoreTestCase
 
         $this->soleClaim->run($this->work(), 'p', budgetSeconds: 10, work: self::failing('a'));
         self::assertEqualsWithDelta(21, pcntl_alarm(0), 1);
+    }
+
+    /** The alarm can only be read by setting it again, in whole seconds. */
+    public function testManyShortRunsDoNotPostponeTheAlarm(): void
+    {
+        pcntl_alarm(20);
+        for ($i = 0; $i < 6; $i++) {
+            $this->soleClaim->run($this->work(), 'empty', 1, static fn() => null);
+            usleep(400_000);
+        }
+        $this->soleClaim->run($this->work(), 'empty', 1, static fn() => null);
+
+        self::assertLessThanOrEqual(18, pcntl_alarm(0), '2.4 s went by');
+
+        pcntl_alarm(40);
+        $this->soleClaim->run($this->work(), 'empty', 1, static fn() => null);
+        self::assertEqualsWithDelta(40, pcntl_alarm(0), 1, 'and another alarm is respected');
     }
 
     public function testItRefusesToStartInsideATransaction(): void

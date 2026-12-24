@@ -14,7 +14,7 @@ use SoleClaim\Workload;
 final readonly class Runner
 {
     /** Their ids travel in every claim, so that they are not claimed twice by the same run. */
-    private const int MAX_FAILED = 10_000;
+    private const int MAX_EXCLUDED = 10_000;
 
     public function __construct(private Connection $db, private SqlUnitStore $store, private Reporter $reporter) {}
 
@@ -52,11 +52,11 @@ final readonly class Runner
         $runToken = bin2hex(random_bytes(16));
         $size = $workload->chunkSize;
         $floor = 1;
-        $failed = [];
+        $excluded = [];
         $start = hrtime(true);
         do {
             $chunkStart = hrtime(true);
-            $claimed = $this->store->claim($workload->name, $partition, $runToken, $workload->leaseSeconds, $size, $floor, $failed);
+            $claimed = $this->store->claim($workload->name, $partition, $runToken, $workload->leaseSeconds, $size, $floor, $excluded);
             if ($claimed === []) {
                 return;
             }
@@ -74,11 +74,12 @@ final readonly class Runner
                 throw $error;
             }
 
-            $failed = [...$failed, ...$settlement->failed];
+            // The other run may fail a lost unit: claiming it again here would repeat its external call once more.
+            $excluded = [...$excluded, ...$settlement->failed, ...$settlement->lost];
             if ($settlement->completed !== []) {
                 $floor = min($size, 2 * count($claimed)); // it works: the next chunk may be larger
             }
-        } while ($settlement->released === [] && count($failed) < self::MAX_FAILED && self::secondsSince($start) < $budgetSeconds);
+        } while ($settlement->released === [] && count($excluded) < self::MAX_EXCLUDED && self::secondsSince($start) < $budgetSeconds);
     }
 
     /**
@@ -128,7 +129,17 @@ final readonly class Runner
         if ($left === 0) {
             return;
         }
-        pcntl_alarm($left);
+        // It comes back rounded to seconds. Setting it again from there would push it forward in every run, forever if they
+        // are short: the moment it had to ring at first is kept, until somebody else sets another alarm.
+        static $deadline = 0.0;
+        static $rings = 0.0;
+        $now = hrtime(true) / 1e9;
+        if (abs($now + $left - $rings) > 0.6) {
+            $deadline = $now + $left;
+        }
+        $seconds = max(1, (int) round($deadline - $now));
+        pcntl_alarm($seconds);
+        $rings = $now + $seconds;
         if ($budgetSeconds + $workload->worstChunkSeconds >= $left) {
             throw UnsafeTimings::timeoutTooShort($workload->name, $budgetSeconds, $workload->worstChunkSeconds, $left);
         }

@@ -89,6 +89,10 @@ final readonly class Reporter
     /** @param array<string, mixed> $context */
     private function log(string $message, array $context): void
     {
-        $this->logger?->warning($message, ['workload' => $this->workload, 'partition' => $this->partition] + $context);
+        try {
+            $this->logger?->warning($message, ['workload' => $this->workload, 'partition' => $this->partition] + $context);
+        } catch (\Throwable) {
+            // There is nowhere left to tell it, and it must not replace the result of the run or the error of the work.
+        }
     }
 }
