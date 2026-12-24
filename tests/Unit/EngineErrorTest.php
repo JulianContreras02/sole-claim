@@ -30,6 +30,15 @@ final class EngineErrorTest extends TestCase
         self::assertSame($expected, EngineError::isRetryable(new \RuntimeException('wrapped by a framework', 0, $e)));
     }
 
+    public function testTheMessageIsTheOneOfTheEngine(): void
+    {
+        $e = new \PDOException('it says this (SQL: and the statement)');
+        $e->errorInfo = ['42S22', 1054, 'it says this'];
+
+        self::assertSame('it says this', EngineError::message(new \RuntimeException('wrapped', 0, $e)));
+        self::assertSame('', EngineError::message(new \RuntimeException('x')));
+    }
+
     public function testAnErrorThatIsNotFromTheDatabaseHasNoState(): void
     {
         self::assertNull(EngineError::sqlState(new \RuntimeException('x')));

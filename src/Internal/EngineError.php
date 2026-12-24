@@ -4,20 +4,18 @@ declare(strict_types=1);
 
 namespace SoleClaim\Internal;
 
-/** @internal Reads the SQLSTATE the engine gave; never the class of the exception nor its message. */
+/** @internal Reads what the engine gave; never the class of the exception nor its message. */
 final class EngineError
 {
     public static function sqlState(\Throwable $e): ?string
     {
-        // Laravel wraps the original, and its DeadlockException carries no errorInfo of its own.
-        for ($cause = $e; $cause !== null; $cause = $cause->getPrevious()) {
-            $state = $cause instanceof \PDOException ? ($cause->errorInfo[0] ?? null) : null;
-            if (is_string($state)) {
-                return $state;
-            }
-        }
+        return self::told($e, 0);
+    }
 
-        return null;
+    /** What the engine said. Laravel adds the whole statement to the message of its exception, names of columns included. */
+    public static function message(\Throwable $e): string
+    {
+        return self::told($e, 2) ?? '';
     }
 
     /** Whether the engine undid the transaction and a second try can work: a deadlock or a serialization failure. */
@@ -31,5 +29,18 @@ final class EngineError
     public static function isBusy(\PDOException $e): bool
     {
         return ($e->errorInfo[1] ?? null) === 2014;
+    }
+
+    private static function told(\Throwable $e, int $item): ?string
+    {
+        // Laravel wraps the original, and its DeadlockException carries no errorInfo of its own.
+        for ($cause = $e; $cause !== null; $cause = $cause->getPrevious()) {
+            $told = $cause instanceof \PDOException ? ($cause->errorInfo[$item] ?? null) : null;
+            if (is_string($told)) {
+                return $told;
+            }
+        }
+
+        return null;
     }
 }

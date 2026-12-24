@@ -250,7 +250,7 @@ final readonly class SqlRegistrar
     private static function missesAColumn(\Throwable $e): bool
     {
         return in_array(EngineError::sqlState($e), ['42S22', '42703'], true)
-            && preg_match('/\bs\.(unit_key|partition_key|sort_key)\b/', $e->getMessage()) === 1;
+            && preg_match('/\bs\.(unit_key|partition_key|sort_key)\b/', EngineError::message($e)) === 1;
     }
 
     private static function string(mixed $value): ?string
