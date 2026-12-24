@@ -210,6 +210,21 @@ abstract class RegisterContract extends StoreTestCase
         self::assertCount(3, $connection->selects);
     }
 
+    public function testLosingEveryRoundToAQuickerProcessIsNotAnError(): void
+    {
+        $quicker = $this->on(static::engine()->connect());
+        $connection = new RecordingConnection(new PdoConnection($this->db), function (string $sql) use ($quicker): void {
+            if (str_contains($sql, 'ORDER BY s.sort_key') && count($this->stored()) < 2) {
+                (void) $quicker->register($this->work, Source::iterable(['a' => 'theirs', 'b' => 'theirs']), limit: 1);
+            }
+        });
+
+        $registration = new SoleClaim($connection, $this->table)->register($this->work, $this->literal([['a', 'mine'], ['b', 'mine'], ['c', 'mine']]), limit: 1);
+
+        self::assertSame(1, $registration->registered);
+        self::assertSame(['a' => 'theirs', 'b' => 'theirs', 'c' => 'mine'], $this->stored());
+    }
+
     public function testAnEmptySourceIsFine(): void
     {
         self::assertSame(0, $this->soleClaim->register($this->work, Source::iterable([]))->registered);

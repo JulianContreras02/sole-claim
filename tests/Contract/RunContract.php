@@ -422,6 +422,9 @@ abstract class RunContract extends StoreTestCase
         $result = SoleClaim::usingPdo($this->db, $this->table)->run($this->work(), 'p', 60, static fn(array $units) => $units[0]->fail('boom'));
 
         self::assertEquals(new RunResult(3, 0, 1, 2, 0), $result);
+
+        SoleClaim::usingPdo($this->db, $this->table, $this->log)->run($this->work(), 'p', 60, static fn(array $units) => array_walk($units, static fn(Unit $unit) => $unit->fail('boom')));
+        self::assertNull($this->log->context('listener'));
     }
 
     /** Some applications set this option, and the driver then returns every number as a text. */

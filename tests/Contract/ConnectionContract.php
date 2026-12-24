@@ -95,6 +95,24 @@ abstract class ConnectionContract extends EngineTestCase
         self::assertSame([1, 2, 3], $this->effects());
     }
 
+    /** PostgreSQL slows down when a transaction piles up savepoints. */
+    public function testNoSavepointIsLeftInATransactionOfTheUser(): void
+    {
+        $this->db->beginTransaction();
+        foreach ([[true, null], [true, static fn() => null], [false, null]] as $i => [$won, $write]) {
+            $this->connection()->close(static fn(): bool => $won, $write);
+            $this->db->exec('SAVEPOINT of_the_user');
+            try {
+                $this->db->exec('ROLLBACK TO SAVEPOINT sole_claim_1');
+                self::fail("A savepoint was left in case $i.");
+            } catch (\PDOException) {
+                $this->db->exec('ROLLBACK TO SAVEPOINT of_the_user');
+            }
+        }
+        $this->db->rollBack();
+        self::assertFalse($this->db->inTransaction());
+    }
+
     public function testInsideATransactionOfTheUserAFailureOnlyUndoesTheClose(): void
     {
         $this->db->beginTransaction();
