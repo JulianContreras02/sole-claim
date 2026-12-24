@@ -35,12 +35,12 @@ final class IlluminateConnection implements Connection
         throw new \LogicException('Not implemented');
     }
 
-    public function transactional(\Closure $work): mixed
+    public function close(\Closure $guard, ?\Closure $write): bool
     {
         throw new \LogicException('Not implemented');
     }
 
-    public function ownTransaction(\Closure $work): mixed
+    public function ownTransaction(string $operation, \Closure $work): mixed
     {
         throw new \LogicException('Not implemented');
     }

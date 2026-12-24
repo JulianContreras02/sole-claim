@@ -30,23 +30,27 @@ interface Connection
     public function select(string $sql, array $params = []): array;
 
     /**
-     * For the close: joins the open transaction, or opens one. Never retries.
+     * Runs $guard and, only if it returns true, $write, both in one transaction: joins the open one, or opens its own.
      *
-     * @template T
+     * $guard may be repeated after a serialization failure, as nothing of the user has run yet. $write never is.
      *
-     * @param \Closure(): T $work
+     * @param \Closure(): bool       $guard
+     * @param \Closure(): mixed|null $write
      *
-     * @return T
+     * @return bool what $guard returned; true also means that the transaction was still alive when it ended
+     *
+     * @throws InvalidUsage the transaction ended before its time
      *
      * @phpstan-impure
      */
-    public function transactional(\Closure $work): mixed;
+    public function close(\Closure $guard, ?\Closure $write): bool;
 
     /**
-     * For everything else: a new READ COMMITTED transaction.
+     * For everything else: a new READ COMMITTED transaction, repeated after a deadlock.
      *
      * @template T
      *
+     * @param string       $operation public method on whose behalf it runs, for the error message
      * @param \Closure(): T $work
      *
      * @return T
@@ -55,7 +59,7 @@ interface Connection
      *
      * @phpstan-impure
      */
-    public function ownTransaction(\Closure $work): mixed;
+    public function ownTransaction(string $operation, \Closure $work): mixed;
 
     /**
      * Rolls back what the user's code left open. Only legal after an own transaction, which proved nothing was open.

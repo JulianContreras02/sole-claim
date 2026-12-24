@@ -1,0 +1,323 @@
+<?php
+
+declare(strict_types=1);
+
+namespace SoleClaim\Tests\Contract;
+
+use SoleClaim\Internal\Connection;
+use SoleClaim\Internal\EngineError;
+use SoleClaim\Internal\PdoConnection;
+use SoleClaim\Internal\Platform;
+use SoleClaim\InvalidUsage;
+use SoleClaim\Tests\Support\EngineTestCase;
+
+abstract class ConnectionContract extends EngineTestCase
+{
+    protected function connection(): Connection
+    {
+        return new PdoConnection($this->db);
+    }
+
+    public function testItKnowsItsEngine(): void
+    {
+        self::assertSame(static::onMySql() ? Platform::MySql : Platform::PostgreSql, $this->connection()->platform());
+    }
+
+    public function testItReportsAffectedRowsAndReturnsRowsByColumnName(): void
+    {
+        $db = $this->connection();
+
+        self::assertSame(2, $db->execute("INSERT INTO {$this->table}_effects (id, note) VALUES (?, ?), (?, ?)", [1, 'a', 2, null]));
+        self::assertSame([['note' => 'a'], ['note' => null]], $db->select("SELECT note FROM {$this->table}_effects ORDER BY id"));
+    }
+
+    public function testBooleansKeepTheirMeaning(): void
+    {
+        $sql = 'SELECT CASE WHEN ' . (static::onMySql() ? '?' : 'CAST(? AS boolean)') . " THEN 'yes' ELSE 'no' END AS answer";
+
+        self::assertSame([['answer' => 'no']], $this->connection()->select($sql, [false]));
+        self::assertSame([['answer' => 'yes']], $this->connection()->select($sql, [true]));
+    }
+
+    // ---- close: the guard and the user's writes
+
+    public function testTheCloseCommitsTheGuardAndTheWritesTogether(): void
+    {
+        self::assertTrue($this->connection()->close($this->guard(1), function (): void {
+            $this->effect(2);
+            self::assertSame([], $this->effects(), 'nothing is visible before the commit');
+        }));
+
+        self::assertSame([1, 2], $this->effects());
+        self::assertFalse($this->db->inTransaction());
+    }
+
+    public function testTheWritesDoNotRunIfTheGuardSaysNo(): void
+    {
+        $ran = false;
+
+        self::assertFalse($this->connection()->close(static fn(): bool => false, static function () use (&$ran): void {
+            $ran = true;
+        }));
+        self::assertFalse($ran);
+        self::assertFalse($this->db->inTransaction());
+    }
+
+    public function testAnExceptionInTheWritesUndoesTheGuardToo(): void
+    {
+        $boom = new \RuntimeException('boom');
+
+        try {
+            $this->connection()->close($this->guard(1), static fn() => throw $boom);
+            self::fail('It must throw.');
+        } catch (\RuntimeException $e) {
+            self::assertSame($boom, $e);
+        }
+        self::assertSame([], $this->effects());
+        self::assertFalse($this->db->inTransaction());
+    }
+
+    public function testInsideATransactionOfTheUserNothingIsCommittedOnItsOwn(): void
+    {
+        $this->db->beginTransaction();
+        $this->effect(1);
+
+        self::assertTrue($this->connection()->close($this->guard(2), fn() => $this->effect(3)));
+        self::assertTrue($this->db->inTransaction());
+        self::assertSame([], $this->effects());
+
+        $this->db->commit();
+        self::assertSame([1, 2, 3], $this->effects());
+    }
+
+    public function testInsideATransactionOfTheUserAFailureOnlyUndoesTheClose(): void
+    {
+        $this->db->beginTransaction();
+        $this->effect(1);
+        try {
+            $this->connection()->close($this->guard(2), static fn() => throw new \RuntimeException('boom'));
+            self::fail('It must throw.');
+        } catch (\RuntimeException) {
+        }
+        $this->db->commit();
+
+        self::assertSame([1], $this->effects());
+    }
+
+    public function testACloseInsideTheWritesOfAnotherOneKeepsItsOwnSavepoint(): void
+    {
+        $db = $this->connection();
+
+        $db->close($this->guard(1), function () use ($db): void {
+            try {
+                $db->close($this->guard(2), static fn() => throw new \RuntimeException('boom'));
+            } catch (\RuntimeException) {
+            }
+            $db->close($this->guard(3), null);
+        });
+
+        self::assertSame([1, 3], $this->effects());
+    }
+
+    public function testWritesThatSwallowADeadlockAreNeverReportedAsSaved(): void
+    {
+        $this->prepareDeadlock();
+        try {
+            $this->connection()->close($this->guard(1), function (): void {
+                try {
+                    $this->sufferDeadlock();
+                } catch (\PDOException $e) {
+                    self::assertTrue(EngineError::isRetryable($e), $e->getMessage());
+                }
+            });
+            self::fail('It must throw.');
+        } catch (InvalidUsage $e) {
+            self::assertStringContainsString('must rethrow', $e->getMessage());
+            self::assertInstanceOf(\PDOException::class, $e->getPrevious());
+        }
+        $this->clearDeadlock();
+        self::assertSame([], $this->effects());
+        self::assertFalse($this->db->inTransaction());
+    }
+
+    public function testADeadlockInTheWritesArrivesAsTheEngineGaveIt(): void
+    {
+        $this->prepareDeadlock();
+        try {
+            $this->connection()->close($this->guard(1), $this->sufferDeadlock(...));
+            self::fail('It must throw.');
+        } catch (\PDOException $e) {
+            self::assertTrue(EngineError::isRetryable($e), $e->getMessage());
+        }
+        $this->clearDeadlock();
+        self::assertSame([], $this->effects(), 'the writes are never retried');
+    }
+
+    public function testATransactionTheEngineAlreadyUndidIsNotUsed(): void
+    {
+        $this->prepareDeadlock();
+        $this->db->beginTransaction();
+        try {
+            $this->sufferDeadlock();
+        } catch (\PDOException) {
+            // The user forgets that their transaction is gone and goes on with the next unit.
+        }
+        try {
+            $this->connection()->close($this->guard(1), null);
+            self::fail('It must throw.');
+        } catch (InvalidUsage $e) {
+            self::assertStringContainsString('already rolled back', $e->getMessage());
+        }
+        $this->clearDeadlock();
+        self::assertSame([], $this->effects());
+    }
+
+    public function testWritesThatCommitAreRejected(): void
+    {
+        foreach ([[1, static fn(\PDO $db): bool => $db->commit()], [2, static fn(\PDO $db): bool => $db->commit() && $db->beginTransaction()]] as [$id, $commit]) {
+            try {
+                $this->connection()->close($this->guard($id), fn(): bool => $commit($this->db));
+                self::fail('It must throw.');
+            } catch (InvalidUsage $e) {
+                self::assertStringContainsString('ended the transaction', $e->getMessage());
+            }
+            self::assertFalse($this->db->inTransaction());
+        }
+    }
+
+    public function testOnlyTheGuardIsRepeatedAfterASerializationFailure(): void
+    {
+        $guards = $writes = 0;
+
+        self::assertTrue($this->connection()->close(function () use (&$guards): bool {
+            $this->effect(1);
+            if (++$guards < 3) {
+                throw self::serializationFailure();
+            }
+
+            return true;
+        }, static function () use (&$writes): void {
+            $writes++;
+        }));
+        self::assertSame([3, 1, [1]], [$guards, $writes, $this->effects()]);
+    }
+
+    public function testTheGuardIsNotRepeatedForever(): void
+    {
+        $guards = 0;
+        try {
+            $this->connection()->close(static function () use (&$guards): never {
+                $guards++;
+                throw self::serializationFailure();
+            }, null);
+        } catch (\PDOException) {
+        }
+
+        self::assertSame(5, $guards);
+    }
+
+    public function testTheGuardIsNotRepeatedInsideATransactionOfTheUser(): void
+    {
+        $guards = 0;
+        $this->db->beginTransaction();
+        try {
+            $this->connection()->close(static function () use (&$guards): never {
+                $guards++;
+                throw self::serializationFailure();
+            }, null);
+        } catch (\PDOException) {
+        }
+
+        self::assertSame(1, $guards);
+    }
+
+    // ---- own transactions
+
+    public function testAnOwnTransactionIsReadCommittedWhateverTheSessionUses(): void
+    {
+        $this->db->exec(static::onMySql() ? 'SET SESSION TRANSACTION ISOLATION LEVEL SERIALIZABLE' : 'SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL SERIALIZABLE');
+        $sql = "SELECT COUNT(*) AS n FROM {$this->table}_effects";
+
+        $seen = $this->connection()->ownTransaction('register', function () use ($sql): array {
+            $before = $this->rows($sql);
+            static::engine()->connect()->exec("INSERT INTO {$this->table}_effects (id, note) VALUES (1, 'x')");
+
+            return [$before, $this->rows($sql)];
+        });
+
+        self::assertEquals([[['n' => 0]], [['n' => 1]]], $seen);
+        self::assertFalse($this->db->inTransaction());
+    }
+
+    public function testAnOwnTransactionRefusesToRunInsideAnother(): void
+    {
+        $this->db->beginTransaction();
+
+        $this->expectException(InvalidUsage::class);
+        $this->expectExceptionMessage('register() was called inside an open transaction');
+        $this->connection()->ownTransaction('register', static fn() => self::fail('It must not run.'));
+    }
+
+    public function testAnOwnTransactionIsRepeatedAfterADeadlockAndLeavesNothingBehind(): void
+    {
+        $tries = 0;
+
+        self::assertSame(5, $this->connection()->ownTransaction('run', function () use (&$tries): int {
+            $this->effect(++$tries);
+            if ($tries < 5) {
+                throw self::serializationFailure();
+            }
+
+            return $tries;
+        }));
+        self::assertSame([5], $this->effects());
+    }
+
+    public function testAnOwnTransactionGivesUpAfterFiveTriesAndNeverRepeatsOtherErrors(): void
+    {
+        foreach ([[self::serializationFailure(), 5], [new \RuntimeException('boom'), 1]] as [$error, $expected]) {
+            $tries = new \ArrayObject();
+            try {
+                $this->connection()->ownTransaction('run', static function () use ($tries, $error): never {
+                    $tries->append(1);
+                    throw $error;
+                });
+            } catch (\RuntimeException $e) {
+                self::assertSame($error, $e);
+            }
+            self::assertCount($expected, $tries);
+            self::assertFalse($this->db->inTransaction());
+        }
+    }
+
+    public function testItRollsBackWhatTheUserLeftOpen(): void
+    {
+        $db = $this->connection();
+        self::assertFalse($db->abandonOpenTransaction());
+
+        $this->db->beginTransaction();
+        $this->effect(1);
+
+        self::assertTrue($db->abandonOpenTransaction());
+        self::assertSame([], $this->effects());
+        self::assertFalse($this->db->inTransaction());
+    }
+
+    /** @return \Closure(): bool a guard that leaves a trace */
+    private function guard(int $id): \Closure
+    {
+        return function () use ($id): bool {
+            $this->effect($id);
+
+            return true;
+        };
+    }
+
+    private static function serializationFailure(): \PDOException
+    {
+        $e = new \PDOException('simulated');
+        $e->errorInfo = ['40001', 0, 'simulated'];
+
+        return $e;
+    }
+}

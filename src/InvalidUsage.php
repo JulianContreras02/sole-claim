@@ -22,10 +22,17 @@ final class InvalidUsage extends \LogicException implements SoleClaimException
     }
 
     /** @internal */
-    public static function transactionEndedByWrite(string $key): self
+    public static function transactionEndedByWrite(?\Throwable $previous = null): self
     {
-        return new self("The closure passed to Unit::complete() for \"$key\" ended the transaction it runs in, so the unit and its writes are not atomic. "
-            . 'Remove the commit, the rollback or, on MySQL, the DDL statement (it commits implicitly) from the closure.');
+        return new self('The closure passed to Unit::complete() ended the transaction it runs in, so nothing proves that the unit and its writes were saved together. '
+            . 'Remove any commit, rollback or, on MySQL, DDL statement (it commits implicitly) from the closure. If it catches a database error, it must rethrow it.', 0, $previous);
+    }
+
+    /** @internal */
+    public static function transactionAlreadyGone(?\Throwable $previous = null): self
+    {
+        return new self('The database already rolled back the transaction around Unit::complete(): an earlier error was caught inside it. '
+            . 'The unit was not touched. Let that error leave the transaction, and repeat the transaction as a whole.', 0, $previous);
     }
 
     /**
