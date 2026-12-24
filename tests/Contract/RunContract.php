@@ -520,6 +520,21 @@ abstract class RunContract extends StoreTestCase
         self::assertEqualsWithDelta(40, pcntl_alarm(0), 1, 'and another alarm is respected');
     }
 
+    public function testAnAlarmAboutToRingIsNotCancelled(): void
+    {
+        pcntl_alarm(2);
+        foreach ([850_000, 500_000, 350_000] as $microseconds) { // each run rounds what is left; in the last one, to zero
+            usleep($microseconds);
+            try {
+                $this->soleClaim->run($this->work(), 'empty', 1, static fn() => null);
+                self::fail('It must throw.');
+            } catch (UnsafeTimings) {
+            }
+        }
+
+        self::assertSame(1, pcntl_alarm(0));
+    }
+
     public function testItRefusesToStartInsideATransaction(): void
     {
         $this->register('a');
