@@ -8,6 +8,9 @@ services:
         PHP: ${PHP_VERSION:-8.5}
     init: true
     command: sleep infinity
+    environment:
+      TEST_MYSQL_DSN: mysql:host=mysql;dbname=sole_claim;user=root;password=secret
+      TEST_PGSQL_DSN: pgsql:host=pgsql;dbname=sole_claim;user=postgres;password=secret
     volumes:
       - .:/app
       - vendor:/app/vendor

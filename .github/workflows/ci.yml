@@ -23,7 +23,7 @@ jobs:
       - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
         with:
           php-version: '8.5'
-          extensions: mbstring, pcntl, pdo_mysql, pdo_pgsql
+          extensions: mbstring, pcntl, pdo_mysql, pdo_pgsql, posix
           coverage: none
       - run: composer validate --strict
       - uses: ramsey/composer-install@65e4f84970763564f46a70b8a54b90d033b3bdda # 4.0.0
@@ -60,14 +60,14 @@ jobs:
           export MYSQL_VERSION="$version" POSTGRES_VERSION="$version"
           docker compose up --detach --wait "$name"
           case "$name" in
-            mysql) dsn="mysql:host=127.0.0.1;port=$(docker compose port mysql 3306 | cut -d: -f2);dbname=sole_claim;charset=utf8mb4" user=root ;;
-            pgsql) dsn="pgsql:host=127.0.0.1;port=$(docker compose port pgsql 5432 | cut -d: -f2);dbname=sole_claim" user=postgres ;;
-          esac
-          { echo "TEST_DSN=$dsn"; echo "TEST_USER=$user"; echo "TEST_PASSWORD=secret"; } >> "$GITHUB_ENV"
+            mysql) echo "TEST_MYSQL_DSN=mysql:host=127.0.0.1;port=$(docker compose port mysql 3306 | cut -d: -f2);dbname=sole_claim;user=root;password=secret" ;;
+            pgsql) echo "TEST_PGSQL_DSN=pgsql:host=127.0.0.1;port=$(docker compose port pgsql 5432 | cut -d: -f2);dbname=sole_claim;user=postgres;password=secret" ;;
+          esac >> "$GITHUB_ENV"
+          echo "SUITES=unit,$name" >> "$GITHUB_ENV"
       - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
         with:
           php-version: ${{ matrix.php }}
-          extensions: mbstring, pcntl, pdo_mysql, pdo_pgsql
+          extensions: mbstring, pcntl, pdo_mysql, pdo_pgsql, posix
           coverage: none
       - uses: ramsey/composer-install@65e4f84970763564f46a70b8a54b90d033b3bdda # 4.0.0
         with:
@@ -75,12 +75,12 @@ jobs:
       - name: The lowest Laravel is the one composer.json declares
         if: matrix.dependencies == 'lowest'
         run: composer show laravel/framework | grep -E '^versions.* v13\.0\.0$'
-      - run: vendor/bin/phpunit
+      - run: vendor/bin/phpunit --testsuite "$SUITES"
       - name: The core alone, with no illuminate/* package installed
         run: |
           composer remove --dev --no-interaction larastan/larastan orchestra/testbench
           if composer show --name-only | grep -E '^(illuminate|laravel)/'; then exit 1; fi
-          vendor/bin/phpunit --testsuite core
+          vendor/bin/phpunit --testsuite "$SUITES"
 
   # The only required check: adding a version to the matrix does not touch the branch protection.
   ci-ok:

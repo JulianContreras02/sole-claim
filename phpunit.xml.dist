@@ -8,8 +8,14 @@
          beStrictAboutTestsThatDoNotTestAnything="true"
          beStrictAboutOutputDuringTests="true">
     <testsuites>
-        <testsuite name="core">
+        <testsuite name="unit">
             <directory>tests/Unit</directory>
+        </testsuite>
+        <testsuite name="mysql">
+            <directory>tests/MySql</directory>
+        </testsuite>
+        <testsuite name="pgsql">
+            <directory>tests/PgSql</directory>
         </testsuite>
     </testsuites>
     <source>
