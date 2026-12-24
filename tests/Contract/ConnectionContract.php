@@ -68,6 +68,17 @@ abstract class ConnectionContract extends EngineTestCase
         self::assertFalse($this->db->inTransaction());
     }
 
+    /** READ COMMITTED is only for the transactions of the library: the writes of the user run as their connection says. */
+    public function testTheWritesKeepTheIsolationLevelOfTheConnection(): void
+    {
+        self::assertTrue($this->connection()->close($this->guard(1), function (): void {
+            $others = "SELECT id FROM {$this->table}_effects WHERE id > 1";
+            self::assertSame([], $this->rows($others));
+            static::engine()->connect()->exec("INSERT INTO {$this->table}_effects (id) VALUES (2)");
+            self::assertCount(static::onMySql() ? 0 : 1, $this->rows($others), 'MySQL starts with REPEATABLE READ');
+        }));
+    }
+
     public function testAnExceptionInTheWritesUndoesTheGuardToo(): void
     {
         $boom = new \RuntimeException('boom');

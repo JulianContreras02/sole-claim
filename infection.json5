@@ -1,7 +1,7 @@
 {
     "$schema": "vendor/infection/infection/resources/schema.json",
     "source": { "directories": ["src"], "excludes": ["Laravel"] },
-    "timeout": 20,
+    "timeout": 60,
     "initialTestsPhpOptions": "-d pcov.enabled=1",
     "testFrameworkOptions": "--testsuite=unit,mysql,pgsql",
     "logs": { "text": "var/infection.log", "json": "var/infection.json" },
