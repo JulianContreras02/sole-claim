@@ -204,7 +204,7 @@ final readonly class SqlRegistrar
             ['{rows}' => Dialect::list(count($units), $this->dialect->sql('(?, ?, ?, ?, {now}, {now})'))],
         ), $params);
 
-        return self::int($this->db->select($this->dialect->sql(
+        return Column::int($this->db->select($this->dialect->sql(
             'SELECT COUNT(*) AS n FROM {table} WHERE workload = ? AND unit_key IN ({units}) AND run_token = ?',
             ['{units}' => Dialect::list(count($units))],
         ), [$workload, ...$units, $mark])[0]['n']);
@@ -241,10 +241,5 @@ final readonly class SqlRegistrar
     private static function string(mixed $value): ?string
     {
         return is_scalar($value) ? (string) $value : null;
-    }
-
-    private static function int(mixed $value): int
-    {
-        return is_numeric($value) ? (int) $value : throw new \UnexpectedValueException('The database returned something that is not a number.');
     }
 }

@@ -32,6 +32,11 @@ final readonly class Dialect
         ]);
     }
 
+    public function seconds(int $seconds): string
+    {
+        return $this->mysql ? "INTERVAL $seconds SECOND" : "interval '$seconds seconds'";
+    }
+
     /** An expression as text, compared byte by byte. */
     public function text(string $expression): string
     {
