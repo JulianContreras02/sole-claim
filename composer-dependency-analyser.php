@@ -8,4 +8,6 @@ use ShipMonk\ComposerDependencyAnalyser\Config\ErrorType;
 // The bridge only loads inside a Laravel application, which brings its own illuminate/* packages:
 // composer.json bounds their versions with "conflict" instead of requiring them.
 return new Configuration()
+    // Only read if present: without it nothing is going to kill the process on time.
+    ->ignoreErrorsOnExtension('ext-pcntl', [ErrorType::DEV_DEPENDENCY_IN_PROD])
     ->ignoreErrorsOnPath(__DIR__ . '/src/Laravel', [ErrorType::SHADOW_DEPENDENCY]);

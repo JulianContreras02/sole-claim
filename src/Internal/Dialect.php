@@ -37,6 +37,12 @@ final readonly class Dialect
         return $this->mysql ? "INTERVAL $seconds SECOND" : "interval '$seconds seconds'";
     }
 
+    /** Whole seconds from the moment that $expression gives, which may use the usual marks. */
+    public function secondsSince(string $expression): string
+    {
+        return $this->sql($this->mysql ? "TIMESTAMPDIFF(SECOND, $expression, {now})" : "CAST(FLOOR(EXTRACT(EPOCH FROM {now} - $expression)) AS bigint)");
+    }
+
     /** An expression as text, compared byte by byte. */
     public function text(string $expression): string
     {

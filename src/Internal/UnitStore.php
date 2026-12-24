@@ -15,6 +15,7 @@ interface UnitStore
      * @return bool false = the row no longer belongs to this token
      *
      * @throws InvalidUsage
+     * @throws \Throwable whatever $write throws
      *
      * @phpstan-impure
      */

@@ -140,6 +140,26 @@ abstract class ConnectionContract extends EngineTestCase
         self::assertFalse($this->db->inTransaction());
     }
 
+    /** PostgreSQL aborts the whole transaction; MySQL only undoes the statement, and the rest is good. */
+    public function testWritesThatSwallowADuplicateSaveEverythingOrNothing(): void
+    {
+        $this->effect(7);
+        $closed = null;
+        try {
+            $closed = $this->connection()->close($this->guard(1), function (): void {
+                try {
+                    $this->effect(7);
+                } catch (\PDOException) {
+                }
+            });
+        } catch (InvalidUsage $e) {
+            self::assertStringContainsString('must rethrow', $e->getMessage());
+        }
+
+        self::assertSame(static::onMySql() ? [true, [1, 7]] : [null, [7]], [$closed, $this->effects()]);
+        self::assertFalse($this->db->inTransaction());
+    }
+
     public function testADeadlockInTheWritesArrivesAsTheEngineGaveIt(): void
     {
         $this->prepareDeadlock();

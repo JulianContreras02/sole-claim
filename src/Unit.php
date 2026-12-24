@@ -17,6 +17,12 @@ final class Unit
 
     private \Throwable|string|null $failure = null;
 
+    private ?\Throwable $threw = null;
+
+    private bool $lost = false;
+
+    private bool $retired = false;
+
     /**
      * @internal
      *
@@ -55,6 +61,7 @@ final class Unit
      * @return bool false if another run claimed the unit after its lease expired: nothing was written
      *
      * @throws InvalidUsage this run already completed or failed the unit, or the transaction ended before the commit
+     * @throws \Throwable   whatever $write throws, untouched
      *
      * @phpstan-impure
      */
@@ -90,9 +97,12 @@ final class Unit
      *
      * @param \Throwable|string $reason stored with the unit, cut to 2,000 characters, and sent in the alert: keep secrets
      *                                  out of it
+     *
+     * @throws InvalidUsage after the chunk ended
      */
     public function fail(\Throwable|string $reason): void
     {
+        $this->checkInUse();
         $this->failure = $reason;
     }
 
@@ -102,7 +112,40 @@ final class Unit
         return $this->failure;
     }
 
+    /** @internal what left the last complete() that threw */
+    public function threw(): ?\Throwable
+    {
+        return $this->threw;
+    }
+
+    /** @internal whether a close found that another run has the unit */
+    public function wasLost(): bool
+    {
+        return $this->lost;
+    }
+
+    /** @internal its chunk ended */
+    public function retire(): void
+    {
+        $this->retired = true;
+    }
+
     private function close(string $outcome, ?\Closure $write): bool
+    {
+        $this->checkInUse();
+        try {
+            $closed = $this->tryToClose($outcome, $write);
+        } catch (\Throwable $e) {
+            $this->threw = $e;
+
+            throw $e;
+        }
+        $this->lost = ! $closed;
+
+        return $closed;
+    }
+
+    private function tryToClose(string $outcome, ?\Closure $write): bool
     {
         if (($problem = Text::problem($outcome, 64)) !== null) {
             throw InvalidUsage::badText('The outcome', $problem);
@@ -112,5 +155,13 @@ final class Unit
         }
 
         return $this->store->complete($this->id, $this->runToken, $outcome, $write);
+    }
+
+    /** @throws InvalidUsage */
+    private function checkInUse(): void
+    {
+        if ($this->retired) {
+            throw InvalidUsage::usedAfterItsChunk($this->key);
+        }
     }
 }

@@ -9,7 +9,11 @@ use Psr\Log\LoggerInterface;
 use SoleClaim\Internal\Connection;
 use SoleClaim\Internal\Dialect;
 use SoleClaim\Internal\PdoConnection;
+use SoleClaim\Internal\Reporter;
+use SoleClaim\Internal\Runner;
+use SoleClaim\Internal\SqlReader;
 use SoleClaim\Internal\SqlRegistrar;
+use SoleClaim\Internal\SqlUnitStore;
 
 /**
  * Entry point: register units of work, claim and process them, and read their status.
@@ -26,8 +30,8 @@ final class SoleClaim
     public function __construct(
         private readonly Connection $connection,
         string $table = 'work_units',
-        ?LoggerInterface $logger = null, // @phpstan-ignore constructor.unusedParameter (signature only)
-        ?EventDispatcherInterface $events = null, // @phpstan-ignore constructor.unusedParameter (signature only)
+        private readonly ?LoggerInterface $logger = null,
+        private readonly ?EventDispatcherInterface $events = null,
     ) {
         if (preg_match('/\A[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)?\z/', $table) !== 1) {
             throw InvalidUsage::badText("The table name \"$table\"", 'must be made of letters, digits and "_", with an optional schema before a dot');
@@ -69,10 +73,7 @@ final class SoleClaim
     #[\NoDiscard('it lists the rows that could NOT be registered: check $result->invalid')]
     public function register(Workload $workload, Source $source, ?int $limit = null): Registration
     {
-        // @phpstan-ignore smaller.alwaysFalse, booleanAnd.alwaysFalse (the type is only a PHPDoc promise)
-        if ($limit !== null && $limit < 1) {
-            throw InvalidUsage::outOfRange('limit', $limit, 1, null);
-        }
+        self::checkPositive('limit', $limit ?? 1);
         $this->checkCharset();
 
         return new SqlRegistrar($this->connection, $this->dialect)->register($workload->name, $source, $limit);
@@ -99,7 +100,14 @@ final class SoleClaim
      */
     public function run(Workload $workload, string $partition, int $budgetSeconds, callable $work): RunResult
     {
-        throw new \LogicException('Not implemented');
+        self::checkPositive('budgetSeconds', $budgetSeconds);
+        $this->checkCharset();
+
+        return new Runner(
+            $this->connection,
+            new SqlUnitStore($this->connection, $this->dialect),
+            new Reporter($this->logger, $this->events, $workload->name, $partition),
+        )->run($workload, $partition, $budgetSeconds, $work);
     }
 
     /**
@@ -113,7 +121,9 @@ final class SoleClaim
      */
     public function claimable(Workload $workload): array
     {
-        throw new \LogicException('Not implemented');
+        $this->checkCharset();
+
+        return new SqlReader($this->connection, $this->dialect)->claimable($workload->name);
     }
 
     /**
@@ -125,7 +135,21 @@ final class SoleClaim
      */
     public function status(Workload $workload): array
     {
-        throw new \LogicException('Not implemented');
+        $this->checkCharset();
+
+        return new SqlReader($this->connection, $this->dialect)->status($workload->name);
+    }
+
+    /**
+     * PHP does not enforce the int<1, max> of the documentation.
+     *
+     * @throws InvalidUsage
+     */
+    private static function checkPositive(string $what, int $given): void
+    {
+        if ($given < 1) {
+            throw InvalidUsage::outOfRange($what, $given, 1, null);
+        }
     }
 
     /**

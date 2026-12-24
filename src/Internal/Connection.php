@@ -40,6 +40,7 @@ interface Connection
      * @return bool what $guard returned; true also means that the transaction was still alive when it ended
      *
      * @throws InvalidUsage the transaction ended before its time
+     * @throws \Throwable   whatever $write throws
      *
      * @phpstan-impure
      */

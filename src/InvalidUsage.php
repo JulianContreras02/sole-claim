@@ -61,6 +61,12 @@ final class InvalidUsage extends \LogicException implements SoleClaimException
     }
 
     /** @internal */
+    public static function usedAfterItsChunk(string $key): self
+    {
+        return new self("Unit \"$key\" was used after its chunk ended. Resolve every unit before the work returns; do not keep them for later.");
+    }
+
+    /** @internal */
     public static function badText(string $what, string $problem): self
     {
         return new self("$what $problem.");
