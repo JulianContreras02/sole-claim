@@ -22,7 +22,7 @@ final class IlluminateSession implements DatabaseSession
 
     /**
      * @param \Closure(): Connection $resolve
-     * @param \Closure(): ?object    $transactions the manager of transactions, which tells the one RefreshDatabase opens around a
+     * @param \Closure(): mixed      $transactions the manager of transactions, which tells the one RefreshDatabase opens around a
      *                                             test from those of the user
      */
     public function __construct(private readonly \Closure $resolve, private readonly \Closure $transactions) {}

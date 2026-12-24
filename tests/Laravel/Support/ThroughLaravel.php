@@ -21,6 +21,16 @@ trait ThroughLaravel
     /** @var \WeakMap<\PDO, Illuminate>|null */
     private ?\WeakMap $laravel = null;
 
+    /** A connection points to its PDO: without this, a transaction that a test left open would outlive it and block the next one. */
+    protected function tearDown(): void
+    {
+        foreach ($this->laravel ?? [] as $connection) {
+            $connection->disconnect();
+        }
+        $this->laravel = null;
+        parent::tearDown();
+    }
+
     protected function laravel(?\PDO $db = null): Illuminate
     {
         $db ??= $this->db;

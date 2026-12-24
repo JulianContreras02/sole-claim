@@ -1,0 +1,10 @@
+{
+    "$schema": "vendor/infection/infection/resources/schema.json",
+    "source": { "directories": ["src/Laravel"] },
+    "timeout": 20,
+    "tmpDir": "/tmp/infection-laravel",
+    "initialTestsPhpOptions": "-d pcov.enabled=1",
+    "testFrameworkOptions": "--testsuite=laravel-mysql,laravel-pgsql",
+    "logs": { "text": "var/infection-laravel.log", "json": "var/infection-laravel.json" },
+    "mutators": { "@default": true }
+}

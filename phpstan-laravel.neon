@@ -8,9 +8,12 @@ includes:
 
 parameters:
   level: max
+  configDirectories: [resources/config]
   # Its own cache: sharing the default one with phpstan.neon corrupts it when both run at once.
   resultCachePath: %tmpDir%/resultCache-laravel.php
   paths:
     - src/Laravel
+    - resources/config
+    - resources/migrations
     - examples/laravel
     - tests/Laravel
