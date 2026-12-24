@@ -6,6 +6,7 @@ namespace SoleClaim\Tests\Contract;
 
 use SoleClaim\Internal\ClaimedUnit;
 use SoleClaim\Internal\Dialect;
+use SoleClaim\Internal\EngineError;
 use SoleClaim\Internal\PdoConnection;
 use SoleClaim\Internal\Settlement;
 use SoleClaim\Internal\SqlUnitStore;
@@ -206,6 +207,24 @@ abstract class UnitStoreContract extends StoreTestCase
     }
 
     /** The takeover is not committed yet when the first run tries to close: it must wait and then lose. */
+    /** The transaction of the user may be looking at a picture taken before the unit was lost. */
+    public function testLosingAUnitIsNoticedFromAnOldSnapshot(): void
+    {
+        [$a] = $this->claimed('a');
+        $this->db->exec(static::onMySql() ? 'SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ' : 'SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+        $this->db->beginTransaction();
+        $this->row('a');
+        static::engine()->connect()->exec("UPDATE {$this->table} SET run_token = 'run-2' WHERE id = {$a->id}");
+        try {
+            self::assertFalse($this->store->complete($a->id, 'run-1', 'late', null));
+            self::assertTrue(static::onMySql());
+        } catch (\PDOException $e) {
+            self::assertFalse(static::onMySql(), $e->getMessage());
+            self::assertTrue(EngineError::isRetryable($e), 'PostgreSQL asks to repeat the whole transaction');
+        }
+        $this->db->rollBack();
+    }
+
     public function testACloseThatCrossesATakeoverLoses(): void
     {
         foreach ([null, 'REPEATABLE READ', 'SERIALIZABLE'] as $level) {
@@ -343,6 +362,30 @@ abstract class UnitStoreContract extends StoreTestCase
 
         self::assertSame([$a->id], $this->store->settle([$a->id], 'run-1', [])->released);
         $rival->wait();
+    }
+
+    public function testItDoesNotWaitForAUnitThatIsAlreadyOfAnotherRun(): void
+    {
+        [$lost, $mine] = $this->claimed('a', 'b');
+        $rival = static::engine()->connect();
+        $rival->exec("UPDATE {$this->table} SET run_token = 'run-2' WHERE id = {$lost->id}");
+        $rival->beginTransaction();
+        $rival->exec("UPDATE {$this->table} SET outcome = 'theirs' WHERE id = {$lost->id}");
+        $this->db->exec(static::onMySql() ? 'SET SESSION innodb_lock_wait_timeout = 1' : "SET lock_timeout = '1s'");
+
+        $settlement = $this->store->settle([$lost->id, $mine->id], 'run-1', [$mine->id => 'boom']);
+        $rival->rollBack();
+
+        self::assertSame([[$lost->id], [$mine->id]], [$settlement->lost, $settlement->failed]);
+        self::assertSame('boom', $this->row('b')['last_error']);
+    }
+
+    public function testAChunkLostAsAWholeIsSettledToo(): void
+    {
+        $ids = self::ids($this->claimed('a', 'b'));
+        $this->db->exec("UPDATE {$this->table} SET run_token = 'run-2'");
+
+        self::assertSame($ids, $this->store->settle($ids, 'run-1', [])->lost);
     }
 
     public function testTheUnitsAreLockedWhileTheyAreSettled(): void

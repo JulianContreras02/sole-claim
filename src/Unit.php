@@ -53,6 +53,9 @@ final class Unit
      * On PostgreSQL, inside a REPEATABLE READ or SERIALIZABLE transaction of yours, losing the unit may surface as a
      * serialization failure (40001) instead of false: run your whole transaction again.
      *
+     * After a false inside a transaction of yours, end it soon: on MySQL it may keep the row locked, and the run that owns
+     * the unit now waits for it.
+     *
      * Do not write before or after this call what must exist only once, and do not call other systems inside $write.
      *
      * @param string            $outcome 1 to 64 characters of your own vocabulary: "synced", "rejected"…

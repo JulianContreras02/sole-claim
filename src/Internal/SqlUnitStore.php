@@ -61,8 +61,10 @@ final readonly class SqlUnitStore implements UnitStore
                 return true;
             }
             // Lost to another run, or closed before by this one? The close keeps the token to tell them apart: still ours, and
-            // not open.
-            $mine = $this->db->select($this->dialect->sql('SELECT unit_key FROM {table} WHERE id = ? AND run_token = ?'), [$id, $runToken]);
+            // not open. In a transaction of the user, a plain read of MySQL may show the row as it was before it was lost.
+            $mine = $this->db->select($this->dialect->sql('SELECT unit_key FROM {table} WHERE id = ? AND run_token = ? {current}', [
+                '{current}' => $this->dialect->mysql ? 'FOR SHARE' : '',
+            ]), [$id, $runToken]);
 
             return $mine === [] ? false : throw InvalidUsage::completedTwice(Column::text($mine[0]['unit_key']));
         }, $write);
@@ -81,12 +83,18 @@ final readonly class SqlUnitStore implements UnitStore
         $reasons = array_map(self::storable(...), $reasons);
 
         return $this->db->ownTransaction('run', function () use ($ids, $runToken, $reasons): Settlement {
-            // It waits for the locked rows. Skipping them would report as lost a unit that is still ours.
-            $mine = $this->db->select($this->dialect->sql(
+            // MySQL waits for a locked row before looking at its token, and the close of another run may take long. So the
+            // units already lost, which never come back, are left out before locking.
+            $ours = array_map(static fn(array $row): int => Column::int($row['id']), $this->db->select($this->dialect->sql(
+                'SELECT id FROM {table} WHERE id IN ({ids}) AND run_token = ?',
+                ['{ids}' => Dialect::list(count($ids))],
+            ), [...$ids, $runToken]));
+            // This one waits. Skipping the locked rows would report as lost a unit that is still ours.
+            $mine = $ours === [] ? [] : $this->db->select($this->dialect->sql(
                 'SELECT id, state, CASE WHEN first_failed_at IS NULL THEN 1 ELSE 0 END AS never_failed FROM {table}
                 WHERE id IN ({ids}) AND run_token = ? ORDER BY id FOR UPDATE',
-                ['{ids}' => Dialect::list(count($ids))],
-            ), [...$ids, $runToken]);
+                ['{ids}' => Dialect::list(count($ours))],
+            ), [...$ours, $runToken]);
 
             $completed = $failed = $released = [];
             /** @var array<int|string, non-empty-list<int>> $byReason PHP turns the reason "422" into an integer key */
