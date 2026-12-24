@@ -18,7 +18,10 @@
         "ext-posix": "*",
         "deptrac/deptrac": "^4.7",
         "friendsofphp/php-cs-fixer": "^3.95",
+        "infection/infection": "^0.35",
+        "infection/mutator": "^0.4",
         "larastan/larastan": "^3.16",
+        "nikic/php-parser": "^5.4",
         "orchestra/testbench": "^11.0",
         "phpstan/phpstan": "^2.4",
         "phpstan/phpstan-phpunit": "^2.1",
@@ -41,6 +44,7 @@
     },
     "autoload-dev": {
         "psr-4": {
+            "SoleClaim\\Dev\\": "dev/",
             "SoleClaim\\Tests\\": "tests/"
         }
     },
@@ -50,6 +54,9 @@
         }
     },
     "config": {
+        "allow-plugins": {
+            "infection/extension-installer": false
+        },
         "sort-packages": true
     },
     "scripts": {
@@ -62,6 +69,10 @@
         "style": "php-cs-fixer check --diff",
         "style:fix": "php-cs-fixer fix",
         "test": "phpunit",
+        "mutation": [
+            "infection --threads=max --min-msi=90 --with-uncovered --no-progress",
+            "infection --threads=max --min-msi=100 --with-uncovered --no-progress --configuration=infection-sql.json5"
+        ],
         "check": ["@composer validate --strict", "@style", "@analyse", "@layers", "@dependencies", "@test"]
     }
 }

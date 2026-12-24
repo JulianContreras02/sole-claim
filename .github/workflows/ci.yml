@@ -82,10 +82,39 @@ jobs:
           if composer show --name-only | grep -E '^(illuminate|laravel)/'; then exit 1; fi
           vendor/bin/phpunit --testsuite "$SUITES"
 
+  # Breaks the code and every SQL statement on purpose, one piece at a time: a test must notice each of them.
+  mutation:
+    name: Mutation, ${{ matrix.config }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { config: infection, minimum: 90 }
+          - { config: infection-sql, minimum: 100 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Start both engines
+        run: |
+          docker compose up --detach --wait mysql pgsql
+          {
+            echo "TEST_MYSQL_DSN=mysql:host=127.0.0.1;port=$(docker compose port mysql 3306 | cut -d: -f2);dbname=sole_claim;user=root;password=secret"
+            echo "TEST_PGSQL_DSN=pgsql:host=127.0.0.1;port=$(docker compose port pgsql 5432 | cut -d: -f2);dbname=sole_claim;user=postgres;password=secret"
+          } >> "$GITHUB_ENV"
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
+        with:
+          php-version: '8.5'
+          extensions: mbstring, pcntl, pdo_mysql, pdo_pgsql, posix
+          coverage: pcov
+      - uses: ramsey/composer-install@65e4f84970763564f46a70b8a54b90d033b3bdda # 4.0.0
+      - run: vendor/bin/infection --threads=max --with-uncovered --no-progress --configuration=${{ matrix.config }}.json5 --min-msi=${{ matrix.minimum }}
+
   # The only required check: adding a version to the matrix does not touch the branch protection.
   ci-ok:
     if: always()
-    needs: [quality, tests]
+    needs: [quality, tests, mutation]
     runs-on: ubuntu-24.04
     steps:
       - name: Every job succeeded

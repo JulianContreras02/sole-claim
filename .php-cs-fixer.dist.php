@@ -16,6 +16,6 @@ return new PhpCsFixer\Config()
     ])
     ->setFinder(
         PhpCsFixer\Finder::create()
-            ->in([__DIR__ . '/src', __DIR__ . '/tests', __DIR__ . '/examples'])
+            ->in([__DIR__ . '/dev', __DIR__ . '/src', __DIR__ . '/tests', __DIR__ . '/examples'])
             ->append([__FILE__, __DIR__ . '/composer-dependency-analyser.php']),
     );

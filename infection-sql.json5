@@ -1,0 +1,9 @@
+{
+    "$schema": "vendor/infection/infection/resources/schema.json",
+    "source": { "directories": ["src"], "excludes": ["Laravel"] },
+    "timeout": 20,
+    "tmpDir": "/tmp/infection-sql",
+    "initialTestsPhpOptions": "-d pcov.enabled=1",
+    "logs": { "text": "var/infection-sql.log", "json": "var/infection-sql.json" },
+    "mutators": { "SoleClaim\\Dev\\SqlMutator": true }
+}
