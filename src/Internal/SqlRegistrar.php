@@ -44,14 +44,8 @@ final readonly class SqlRegistrar
     /** @param list<scalar|null> $params */
     private function fromQuery(string $workload, string $sql, array $params, int $limit): Registration
     {
-        $registered = 0;
         try {
-            do {
-                $want = min(self::QUERY_ROUND, $limit - $registered);
-                [$offered, $inserted] = $this->round($workload, $sql, $params, $want);
-                $registered += $inserted;
-            } while ($offered === $want && $registered < $limit);
-
+            $registered = $this->rounds($workload, $sql, $params, self::QUERY_ROUND, $limit);
             $invalid = $this->db->select($this->dialect->sql(
                 'SELECT {unit} AS unit_key, {partition} AS partition_key FROM ({source}
                 ) s WHERE ({valid}) IS NOT TRUE LIMIT {limit}',
@@ -116,12 +110,33 @@ final readonly class SqlRegistrar
                 k VARCHAR(255) CHARACTER SET utf8mb4 PATH '$[0]', p VARCHAR(255) CHARACTER SET utf8mb4 PATH '$[1]')) j"
             : 'SELECT j.pair ->> 0 AS unit_key, j.pair ->> 1 AS partition_key, j.n AS sort_key
                 FROM json_array_elements(CAST(? AS json)) WITH ORDINALITY AS j(pair, n)';
+
+        return $this->rounds($workload, $source, [$json], count($pairs), $limit, rows: count($pairs));
+    }
+
+    /**
+     * Until the source has nothing new or the limit is reached.
+     *
+     * @param list<scalar|null> $params
+     * @param int|null          $rows   of the source, if known: after a round that large there is nothing else
+     *
+     * @throws InvalidUsage
+     */
+    private function rounds(string $workload, string $source, array $params, int $size, int $limit, ?int $rows = null): int
+    {
         $registered = 0;
+        $notInserted = [];
         do {
-            $want = min(count($pairs), $limit - $registered);
-            [$offered, $inserted] = $this->round($workload, $source, [$json], $want);
+            $want = min($size, $limit - $registered);
+            [$offered, $inserted] = $this->round($workload, $source, $params, $want);
             $registered += $inserted;
-        } while ($offered === $want && $registered < $limit && $want < count($pairs));
+            // Another process may have inserted all of them first, but then they are not offered again.
+            $stuck = array_intersect($notInserted, $offered);
+            if ($inserted === 0 && $stuck !== []) {
+                throw InvalidUsage::keysMixedUp(reset($stuck));
+            }
+            $notInserted = $inserted === 0 ? $offered : [];
+        } while (count($offered) === $want && $registered < $limit && $want !== $rows);
 
         return $registered;
     }
@@ -129,7 +144,7 @@ final readonly class SqlRegistrar
     /**
      * @param list<scalar|null> $params
      *
-     * @return array{int, int} rows of the source that looked new, up to $want, and units that really were
+     * @return array{list<string>, int} units of the source that looked new, up to $want, and how many really were
      */
     private function round(string $workload, string $source, array $params, int $want): array
     {
@@ -153,7 +168,7 @@ final readonly class SqlRegistrar
             }
             $offered = $this->db->select($select, [...$params, $workload]);
 
-            return [count($offered), $this->insert($workload, $offered)];
+            return [array_map(Column::text(...), array_column($offered, 'unit_key')), $this->insert($workload, $offered)];
         });
     }
 

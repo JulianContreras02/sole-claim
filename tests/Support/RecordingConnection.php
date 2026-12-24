@@ -7,13 +7,14 @@ namespace SoleClaim\Tests\Support;
 use SoleClaim\Internal\Connection;
 use SoleClaim\Internal\Platform;
 
-/** Passes everything on, and keeps the reads that went through. */
+/** Passes everything on, keeps the reads that went through, and lets a test act right after one of them. */
 final class RecordingConnection implements Connection
 {
-    /** @var list<array{string, list<scalar|null>}> */
+    /** @var list<array{string, list<scalar|null>, int}> statement, parameters and number of rows */
     public array $selects = [];
 
-    public function __construct(private readonly Connection $inner) {}
+    /** @param (\Closure(string): void)|null $afterSelect */
+    public function __construct(private readonly Connection $inner, private readonly ?\Closure $afterSelect = null) {}
 
     public function platform(): Platform
     {
@@ -27,9 +28,13 @@ final class RecordingConnection implements Connection
 
     public function select(string $sql, array $params = []): array
     {
-        $this->selects[] = [$sql, $params];
+        $rows = $this->inner->select($sql, $params);
+        $this->selects[] = [$sql, $params, count($rows)];
+        if ($this->afterSelect !== null) {
+            ($this->afterSelect)($sql);
+        }
 
-        return $this->inner->select($sql, $params);
+        return $rows;
     }
 
     public function close(\Closure $guard, ?\Closure $write): bool

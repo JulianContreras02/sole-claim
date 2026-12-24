@@ -25,14 +25,14 @@ final class InvalidUsage extends \LogicException implements SoleClaimException
     public static function transactionEndedByWrite(?\Throwable $previous = null): self
     {
         return new self('The closure passed to Unit::complete() ended the transaction it runs in, so nothing proves that the unit and its writes were saved together. '
-            . 'Remove any commit, rollback or, on MySQL, DDL statement (it commits implicitly) from the closure. If it catches a database error, it must rethrow it.', 0, $previous);
+            . 'Remove any commit, rollback or, on MySQL, DDL statement (it commits implicitly) from the closure. If it catches a database error, it must rethrow it.', previous: $previous);
     }
 
     /** @internal */
     public static function transactionAlreadyGone(?\Throwable $previous = null): self
     {
         return new self('The database already rolled back the transaction around Unit::complete(): an earlier error was caught inside it. '
-            . 'The unit was not touched. Let that error leave the transaction, and repeat the transaction as a whole.', 0, $previous);
+            . 'The unit was not touched. Let that error leave the transaction, and repeat the transaction as a whole.', previous: $previous);
     }
 
     /**
@@ -98,10 +98,17 @@ final class InvalidUsage extends \LogicException implements SoleClaimException
     }
 
     /** @internal */
+    public static function keysMixedUp(string $key): self
+    {
+        return new self("The unit \"$key\" looks new but cannot be inserted: the unique key of the control table takes it for another unit. "
+            . 'Create the table from the DDL in resources/schema, without changing the collation of its columns.');
+    }
+
+    /** @internal */
     public static function sourceColumns(\Throwable $previous): self
     {
         return new self('The source query must return the columns unit_key, partition_key and sort_key. '
-            . 'Add the missing alias, for example: SELECT id AS unit_key, account_id AS partition_key, created_at AS sort_key FROM …', 0, $previous);
+            . 'Add the missing alias, for example: SELECT id AS unit_key, account_id AS partition_key, created_at AS sort_key FROM …', previous: $previous);
     }
 
     /** @internal */

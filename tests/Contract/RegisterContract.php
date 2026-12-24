@@ -4,10 +4,15 @@ declare(strict_types=1);
 
 namespace SoleClaim\Tests\Contract;
 
+use SoleClaim\Internal\PdoConnection;
 use SoleClaim\InvalidRow;
 use SoleClaim\InvalidUsage;
+use SoleClaim\Registration;
+use SoleClaim\RunResult;
+use SoleClaim\SoleClaim;
 use SoleClaim\Source;
 use SoleClaim\Tests\Support\Background;
+use SoleClaim\Tests\Support\RecordingConnection;
 use SoleClaim\Tests\Support\StoreTestCase;
 use SoleClaim\Workload;
 
@@ -120,6 +125,23 @@ abstract class RegisterContract extends StoreTestCase
         self::assertSame(2, $this->soleClaim->register($this->work, $this->literal($rows), limit: 5)->registered);
     }
 
+    public function testTheOrderOfAnIterableIsKept(): void
+    {
+        $pairs = self::pairs([['b', 'first'], ['a', 'first'], ['b', 'second'], ['c', 'first']]);
+
+        self::assertSame(2, $this->soleClaim->register($this->work, Source::iterable($pairs), limit: 2)->registered);
+        self::assertSame(['a' => 'first', 'b' => 'first'], $this->stored());
+    }
+
+    public function testItAsksOnlyForTheInvalidRowsItReturnsAndOneMore(): void
+    {
+        $connection = new RecordingConnection(new PdoConnection($this->db));
+
+        (void) new SoleClaim($connection, $this->table)->register($this->work, $this->literal(array_fill(0, 150, ['', 'p'])));
+
+        self::assertSame([101], array_column(array_filter($connection->selects, static fn(array $select): bool => str_contains($select[0], 'IS NOT TRUE')), 2));
+    }
+
     public function testTheLimitOfAnIterableStopsReadingIt(): void
     {
         $read = new \ArrayObject();
@@ -170,6 +192,24 @@ abstract class RegisterContract extends StoreTestCase
         self::assertSame(['{now} {table} {limit}' => '{unit}'], $this->stored());
     }
 
+    /** Two registrations that insert in the same order wait for each other. In different orders, they deadlock. */
+    public function testUnitsAreInsertedInTheOrderOfTheUniqueIndex(): void
+    {
+        (void) $this->soleClaim->register($this->work, $this->literal([['b', 'p'], ['10', 'p'], ['a', 'p'], ['9', 'p'], ['B', 'p']]));
+
+        self::assertSame(['10', '9', 'B', 'a', 'b'], array_column($this->rows("SELECT unit_key FROM {$this->table} ORDER BY id"), 'unit_key'));
+    }
+
+    public function testTheEncodingIsCheckedOnlyOnce(): void
+    {
+        $connection = new RecordingConnection(new PdoConnection($this->db));
+        $soleClaim = new SoleClaim($connection, $this->table);
+        $soleClaim->claimable($this->work);
+        $soleClaim->claimable($this->work);
+
+        self::assertCount(3, $connection->selects);
+    }
+
     public function testAnEmptySourceIsFine(): void
     {
         self::assertSame(0, $this->soleClaim->register($this->work, Source::iterable([]))->registered);
@@ -208,14 +248,26 @@ abstract class RegisterContract extends StoreTestCase
 
     public function testAConnectionThatWouldMixUpKeysIsRejected(): void
     {
-        $db = static::engine()->connect(charset: 'latin1');
-        if (! static::onMySql()) {
-            $db->exec("SET client_encoding = 'LATIN1'");
+        $settings = static::onMySql()
+            ? ["SET character_set_client = 'latin1'", "SET character_set_connection = 'latin1'", "SET character_set_results = 'latin1'"]
+            : ["SET client_encoding = 'LATIN1'"];
+        foreach ($settings as $setting) {
+            $db = static::engine()->connect();
+            $db->exec($setting);
+            foreach ([
+                static fn(SoleClaim $soleClaim, Workload $work): Registration => $soleClaim->register($work, Source::iterable(['日本' => 'p', '中国' => 'p'])),
+                static fn(SoleClaim $soleClaim, Workload $work): RunResult => $soleClaim->run($work, 'p', 1, static fn() => null),
+                static fn(SoleClaim $soleClaim, Workload $work): array => $soleClaim->claimable($work),
+                static fn(SoleClaim $soleClaim, Workload $work): array => $soleClaim->status($work),
+            ] as $operation) {
+                try {
+                    $operation($this->on($db), $this->work);
+                    self::fail($setting);
+                } catch (InvalidUsage $e) {
+                    self::assertMatchesRegularExpression('/must use UTF-8, and it uses "[^"]*latin1/i', $e->getMessage());
+                }
+            }
         }
-
-        $this->expectException(InvalidUsage::class);
-        $this->expectExceptionMessage('must use UTF-8');
-        (void) $this->on($db)->register($this->work, Source::iterable(['日本' => 'p', '中国' => 'p']));
     }
 
     public function testAUnitThatAnotherProcessRegistersMeanwhileIsNotCounted(): void
