@@ -41,8 +41,7 @@ final readonly class Source
         if ($sql === '') {
             throw InvalidUsage::emptySource();
         }
-        // @phpstan-ignore function.alreadyNarrowedType (the type is only a PHPDoc promise)
-        if (! array_is_list($params)) {
+        if (! self::isList($params)) {
             throw InvalidUsage::namedPlaceholders();
         }
 
@@ -70,5 +69,15 @@ final readonly class Source
         }
 
         return new self(null, [], $partitionByUnit);
+    }
+
+    /**
+     * PHP does not enforce the list<scalar|null> of the documentation.
+     *
+     * @param array<mixed> $values
+     */
+    private static function isList(array $values): bool
+    {
+        return array_is_list($values);
     }
 }

@@ -274,7 +274,11 @@ abstract class UnitStoreContract extends StoreTestCase
     public function testTheResultFollowsTheOrderOfTheUnits(): void
     {
         $all = $this->claimed('a', 'b', 'c');
-        $this->age('a'); // PostgreSQL writes the row again, after the others
+        if (! static::onMySql()) {
+            $this->age('a'); // writes the row again, after the others
+            $this->db->exec('SET enable_indexscan = off');
+            $this->db->exec('SET enable_bitmapscan = off');
+        }
 
         self::assertSame(self::ids($all), $this->store->settle(self::ids($all), 'run-1', [])->released);
     }
