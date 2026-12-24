@@ -101,9 +101,11 @@ abstract class ConnectionContract extends EngineTestCase
         $this->db->beginTransaction();
         foreach ([[true, null], [true, static fn() => null], [false, null]] as $i => [$won, $write]) {
             $this->connection()->close(static fn(): bool => $won, $write);
+            $last = new \ReflectionProperty(PdoConnection::class, 'savepoints')->getValue();
+            self::assertIsInt($last);
             $this->db->exec('SAVEPOINT of_the_user');
             try {
-                $this->db->exec('ROLLBACK TO SAVEPOINT sole_claim_1');
+                $this->db->exec("ROLLBACK TO SAVEPOINT sole_claim_$last");
                 self::fail("A savepoint was left in case $i.");
             } catch (\PDOException) {
                 $this->db->exec('ROLLBACK TO SAVEPOINT of_the_user');
@@ -155,6 +157,71 @@ abstract class ConnectionContract extends EngineTestCase
         }
         $this->db->commit();
 
+        self::assertSame([], $this->effects());
+    }
+
+    public function testTwoObjectsMayShareThePdo(): void
+    {
+        [$one, $another] = [$this->connection(), $this->connection()];
+
+        self::assertTrue($one->close($this->guard(1), function () use ($another): void {
+            self::assertTrue($another->close($this->guard(2), fn() => $this->effect(3)));
+        }));
+
+        self::assertSame([1, 2, 3], $this->effects());
+    }
+
+    public function testAFailureAfterACloseOfAnotherObjectUndoesBoth(): void
+    {
+        [$one, $another] = [$this->connection(), $this->connection()];
+        $this->db->beginTransaction();
+        $this->effect(1);
+        try {
+            $one->close($this->guard(2), function () use ($another): never {
+                $another->close($this->guard(3), fn() => $this->effect(4));
+                throw new \RuntimeException('boom');
+            });
+        } catch (\RuntimeException) {
+        }
+        $this->db->commit();
+
+        self::assertSame([1], $this->effects());
+    }
+
+    /** What the user catches and commits must never include half of the writes. */
+    public function testIfTheCloseCannotBeUndoneAloneTheWholeTransactionGoes(): void
+    {
+        $boom = new \RuntimeException('boom');
+        $this->db->beginTransaction();
+        $this->effect(1);
+        $this->db->exec('SAVEPOINT of_the_user');
+        try {
+            $this->connection()->close($this->guard(2), function () use ($boom): never {
+                $this->db->exec('ROLLBACK TO SAVEPOINT of_the_user'); // and the savepoint of the close goes with it
+                $this->effect(3);
+                throw $boom;
+            });
+        } catch (\RuntimeException $e) {
+            self::assertSame($boom, $e);
+        }
+
+        self::assertFalse($this->db->inTransaction(), 'a commit of the user must complain');
+        self::assertSame([], $this->effects());
+    }
+
+    public function testWritesThatSilenceTheErrorsAreRejected(): void
+    {
+        try {
+            $this->connection()->close($this->guard(1), function (): void {
+                $this->db->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_SILENT);
+                $this->db->exec("INSERT INTO {$this->table}_effects (id) VALUES (1)");
+            });
+            self::fail('It must throw.');
+        } catch (InvalidUsage $e) {
+            self::assertStringContainsString('PDO must throw its errors', $e->getMessage());
+        }
+
+        self::assertSame(\PDO::ERRMODE_EXCEPTION, $this->db->getAttribute(\PDO::ATTR_ERRMODE));
         self::assertSame([], $this->effects());
     }
 
@@ -378,7 +445,7 @@ abstract class ConnectionContract extends EngineTestCase
     }
 
     /** @return \Closure(): bool a guard that leaves a trace */
-    private function guard(int $id): \Closure
+    protected function guard(int $id): \Closure
     {
         return function () use ($id): bool {
             $this->effect($id);

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace SoleClaim\Internal;
 
+use Pdo\Mysql;
 use SoleClaim\InvalidUsage;
 
 /** @internal */
@@ -13,7 +14,8 @@ final class PdoConnection implements Connection
 
     private readonly Platform $platform;
 
-    private int $savepoints = 0;
+    /** Of the process, not of the object: two objects may share a PDO, and MySQL replaces a savepoint of the same name. */
+    private static int $savepoints = 0;
 
     /** @throws InvalidUsage */
     public function __construct(private readonly \PDO $pdo)
@@ -54,13 +56,15 @@ final class PdoConnection implements Connection
                 $this->pdo->beginTransaction();
             }
             // A close may run inside the writes of another one: each needs its own.
-            $savepoint = 'sole_claim_' . ++$this->savepoints;
+            $savepoint = 'sole_claim_' . ++self::$savepoints;
+            $opened = false;
             try {
                 $this->openSavepoint($savepoint);
+                $opened = true;
                 $won = $guard();
                 if ($won && $write !== null) {
                     $writing = true;
-                    $write();
+                    $this->write($write);
                 }
                 if ($joined || $writing) {
                     $this->proveStillOpen($savepoint);
@@ -71,7 +75,11 @@ final class PdoConnection implements Connection
 
                 return $won;
             } catch (\Throwable $e) {
-                $this->undo($joined ? $savepoint : null);
+                if (! $joined) {
+                    $this->undo(null, $e);
+                } elseif ($opened) {
+                    $this->undo($savepoint, $e);
+                }
                 if ($joined || $writing || $try === self::MAX_TRIES || ! EngineError::isRetryable($e)) {
                     throw $e;
                 }
@@ -99,7 +107,7 @@ final class PdoConnection implements Connection
 
                 return $result;
             } catch (\Throwable $e) {
-                $this->undo(null);
+                $this->undo(null, $e);
                 if ($try === self::MAX_TRIES || ! EngineError::isRetryable($e)) {
                     throw $e;
                 }
@@ -151,16 +159,54 @@ final class PdoConnection implements Connection
         }
     }
 
-    /** Never hides the error that led here: after a deadlock, MySQL no longer has the savepoint. */
-    private function undo(?string $savepoint): void
+    /**
+     * Runs the writes of the user with the two options of PDO this class depends on: errors that throw and, on MySQL, a
+     * buffer. Without it, a result that was not read to the end makes the server refuse the rollback.
+     *
+     * @throws \Throwable
+     */
+    private function write(\Closure $write): void
     {
+        $unbuffered = $this->platform === Platform::MySql && ! (bool) $this->pdo->getAttribute(Mysql::ATTR_USE_BUFFERED_QUERY);
+        if ($unbuffered) {
+            $this->pdo->setAttribute(Mysql::ATTR_USE_BUFFERED_QUERY, true);
+        }
         try {
-            if ($savepoint !== null) {
-                $this->pdo->exec("ROLLBACK TO SAVEPOINT $savepoint");
-            } elseif ($this->pdo->inTransaction()) {
-                $this->pdo->rollBack();
+            $write();
+            if ($this->pdo->getAttribute(\PDO::ATTR_ERRMODE) !== \PDO::ERRMODE_EXCEPTION) {
+                throw InvalidUsage::silentPdo();
             }
-        } catch (\PDOException) {
+        } finally {
+            $this->pdo->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_EXCEPTION);
+            if ($unbuffered) {
+                $this->pdo->setAttribute(Mysql::ATTR_USE_BUFFERED_QUERY, false);
+            }
+        }
+    }
+
+    /**
+     * Back to the savepoint or, if that is not possible, to before the whole transaction: then a commit of the user fails,
+     * instead of saving half of the writes. An error here does not hide the one that led here, with one exception: the
+     * transaction is still alive and nothing can end it.
+     *
+     * @throws InvalidUsage
+     */
+    private function undo(?string $savepoint, \Throwable $cause): void
+    {
+        if ($savepoint !== null) {
+            try {
+                $this->pdo->exec("ROLLBACK TO SAVEPOINT $savepoint");
+
+                return;
+            } catch (\PDOException) {
+            }
+        }
+        try {
+            $this->pdo->rollBack();
+        } catch (\PDOException $e) {
+            if (EngineError::isBusy($e)) {
+                throw InvalidUsage::cannotUndo($cause);
+            }
         }
     }
 

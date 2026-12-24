@@ -35,6 +35,13 @@ final class InvalidUsage extends \LogicException implements SoleClaimException
             . 'The unit was not touched. Let that error leave the transaction, and repeat the transaction as a whole.', previous: $previous);
     }
 
+    /** @internal */
+    public static function cannotUndo(\Throwable $previous): self
+    {
+        return new self('The writes passed to Unit::complete() failed and could not be undone, because a result without a buffer was still being read. '
+            . 'Do not commit this transaction: free the result and roll it back. To avoid it, do not turn off Pdo\Mysql::ATTR_USE_BUFFERED_QUERY inside the closure.', previous: $previous);
+    }
+
     /**
      * @internal
      *

@@ -10,4 +10,6 @@ use ShipMonk\ComposerDependencyAnalyser\Config\ErrorType;
 return new Configuration()
     // Only read if present: without it nothing is going to kill the process on time.
     ->ignoreErrorsOnExtension('ext-pcntl', [ErrorType::DEV_DEPENDENCY_IN_PROD])
+    // Its constants are only read on a MySQL connection, which cannot exist without it.
+    ->ignoreErrorsOnExtension('ext-pdo_mysql', [ErrorType::DEV_DEPENDENCY_IN_PROD])
     ->ignoreErrorsOnPath(__DIR__ . '/src/Laravel', [ErrorType::SHADOW_DEPENDENCY]);
