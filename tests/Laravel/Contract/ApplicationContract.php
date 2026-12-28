@@ -111,14 +111,17 @@ abstract class ApplicationContract extends TestCase
         $this->soleClaim()->claimable($this->work());
     }
 
-    public function testTheSameObjectFollowsTheDefaultConnection(): void
+    /** Otherwise the transaction would start in one connection and end in another, and the first would stay open. */
+    public function testTheSameObjectKeepsItsConnection(): void
     {
+        $this->register('a');
         $soleClaim = $this->soleClaim();
-        DB::connection('other')->enableQueryLog();
-        DB::setDefaultConnection('other');
-        $soleClaim->claimable($this->work());
+        $result = $soleClaim->run($this->work(), 'p', 60, static function (array $units): void {
+            self::assertTrue($units[0]->complete('done', static fn() => DB::setDefaultConnection('other')));
+        });
 
-        self::assertNotSame([], DB::connection('other')->getQueryLog());
+        self::assertSame([1, 0], [$result->completed, DB::connection('main')->transactionLevel()]);
+        self::assertSame(['a' => 'done'], $this->outcomes());
     }
 
     public function testTheSameObjectSurvivesAPurge(): void
@@ -223,6 +226,32 @@ abstract class ApplicationContract extends TestCase
         }
     }
 
+    public function testPublishingTwiceDoesNotCreateTheTableTwice(): void
+    {
+        config(['database.migrations.update_date_on_publish' => true]); // as in a new application
+        $this->application()->register(SoleClaimServiceProvider::class, force: true);
+        $this->publish('sole-claim-migrations', 'database/migrations/*_create_work_units_table.php');
+        $this->travel(1)->minutes();
+        $this->publish('sole-claim-migrations', 'database/migrations/*_create_work_units_table.php');
+    }
+
+    /** Laravel migrates through the "direct" version of a connection, if it has one, and pretends on that one only. */
+    public function testPretendingToMigrateCreatesNothing(): void
+    {
+        $this->publish('sole-claim-migrations', 'database/migrations/*_create_work_units_table.php');
+        $table = "{$this->table}_pretended";
+        config(['database.connections.other.direct' => ['host' => static::engine()->config()['host']], 'sole-claim.connection' => 'other', 'sole-claim.table' => $table, 'database.migrations.table' => "{$this->table}_log"]);
+        DB::purge('other');
+        try {
+            self::assertSame(0, Artisan::call('migrate', ['--force' => true, '--pretend' => true]));
+            self::assertStringContainsString("CREATE TABLE $table", Artisan::output());
+            self::assertFalse(Schema::connection('other')->hasTable($table));
+        } finally {
+            Schema::connection('other')->dropIfExists($table);
+            Schema::connection('main')->dropIfExists("{$this->table}_log");
+        }
+    }
+
     public function testTheMigrationUsesThePrefixToo(): void
     {
         $prefix = "{$this->table}_x_";
@@ -231,10 +260,10 @@ abstract class ApplicationContract extends TestCase
         self::assertIsObject($migration);
         try {
             self::assertTrue(is_callable([$migration, 'up']) && is_callable([$migration, 'down']));
-            $migration->up();
+            DB::usingConnection('prefixed', $migration->up(...));
             $this->register('a');
             self::assertSame(1, DB::connection('prefixed')->table('units')->count());
-            $migration->down();
+            DB::usingConnection('prefixed', $migration->down(...));
             self::assertFalse(Schema::connection('prefixed')->hasTable('units'));
         } finally {
             Schema::connection('prefixed')->dropIfExists('units');
@@ -248,7 +277,7 @@ abstract class ApplicationContract extends TestCase
         self::assertTrue(is_object($migration) && is_callable([$migration, 'up']));
 
         $this->expectExceptionMessage('MySQL or PostgreSQL');
-        $migration->up();
+        DB::usingConnection('lite', $migration->up(...));
     }
 
     // ---- inside the transaction that RefreshDatabase or DatabaseTransactions opens around a test

@@ -16,7 +16,7 @@ return new class extends Migration
 
     public function up(): void
     {
-        $connection = DB::connection($this->getConnection());
+        $connection = DB::connection(); // while it migrates, Laravel makes the one above the default
         $segments = explode('.', config()->string('sole-claim.table'));
         $name = $connection->getTablePrefix() . array_pop($segments);
         $table = implode('.', [...$segments, $name]);
@@ -80,6 +80,6 @@ return new class extends Migration
 
     public function down(): void
     {
-        Schema::connection($this->getConnection())->dropIfExists(config()->string('sole-claim.table'));
+        Schema::dropIfExists(config()->string('sole-claim.table'));
     }
 };

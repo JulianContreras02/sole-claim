@@ -28,7 +28,8 @@ final class SoleClaimServiceProvider extends ServiceProvider
         // Not a singleton: it would keep the events, the log and the configuration of its first use.
         $this->app->bind(SoleClaim::class, static function (Application $app): SoleClaim {
             $config = $app->make(Repository::class);
-            $name = $config->get('sole-claim.connection');
+            // The name is decided now: if the default connection changed halfway, a transaction would end in another one.
+            $name = $config->get('sole-claim.connection') ?? $app->make(DatabaseManager::class)->getDefaultConnection();
             $connection = static fn(): Connection => $app->make(DatabaseManager::class)->connection(is_string($name) ? $name : null);
 
             // As Laravel does, the prefix goes after the schema.
@@ -48,7 +49,8 @@ final class SoleClaimServiceProvider extends ServiceProvider
     {
         if ($this->app->runningInConsole()) {
             $this->publishes([self::RESOURCES . '/config/sole-claim.php' => $this->app->configPath('sole-claim.php')], 'sole-claim-config');
-            $this->publishesMigrations([self::RESOURCES . '/migrations' => $this->app->databasePath('migrations')], 'sole-claim-migrations');
+            // With its own date, so that publishing it again finds it.
+            $this->publishes([self::RESOURCES . '/migrations' => $this->app->databasePath('migrations')], 'sole-claim-migrations');
         }
     }
 }
