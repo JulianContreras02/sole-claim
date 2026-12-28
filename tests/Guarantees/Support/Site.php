@@ -261,7 +261,8 @@ final class Site
     private function open(array $command, array $env, ?string $output = null): int
     {
         $output ??= "{$this->path}/output";
-        $process = proc_open($command, [['file', '/dev/null', 'r'], ['file', $output, 'a'], ['file', "{$this->path}/output", 'a']], $pipes, null, $env);
+        // setpriv replaces itself with the command. The kernel kills it if the test dies, however it dies: no worker is left behind.
+        $process = proc_open(['setpriv', '--pdeathsig', 'KILL', ...$command], [['file', '/dev/null', 'r'], ['file', $output, 'a'], ['file', "{$this->path}/output", 'a']], $pipes, null, $env);
         if ($process === false) {
             throw new \RuntimeException('Cannot start another process.');
         }
