@@ -143,11 +143,10 @@ final class IlluminateSession implements DatabaseSession
                 $this->pdo()->rollBack(); // one that Laravel does not know
             }
         } catch (\PDOException $e) {
-            // The server undoes the transactions of a connection that is gone.
+            // The server undoes the transactions of a connection that is gone. For its PDO, see isAlive().
             if (! $this->causedByLostConnection($e)) {
                 throw $e;
             }
-            $connection->disconnect(); // see isAlive()
         }
     }
 
