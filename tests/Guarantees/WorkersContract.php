@@ -17,6 +17,7 @@ use SoleClaim\Tests\Support\Engine;
 abstract class WorkersContract extends TestCase
 {
     private const int UNITS = 12;
+    private const array OF_THE_DEAD = ['unit-003', 'unit-004', 'unit-005'];
     private const string FIVE_HOURS_AHEAD = '+5h';
     private const string FIVE_HOURS_BEHIND = '-5h';
 
@@ -59,7 +60,7 @@ abstract class WorkersContract extends TestCase
     {
         $this->killAWorkerDuringACall(Sabotage::NO_EXPIRY);
 
-        self::assertNotSame([], $this->site->unclosed());
+        self::assertSame(self::OF_THE_DEAD, $this->site->unclosed(), 'its chunk, and nothing else');
     }
 
     private function killAWorkerDuringACall(string $sabotage = ''): void
@@ -226,7 +227,7 @@ abstract class WorkersContract extends TestCase
     {
         $this->killAWorkerFiveHoursAhead(Sabotage::PHP_CLOCK);
 
-        self::assertNotSame([], $this->site->unclosed());
+        self::assertSame(self::OF_THE_DEAD, $this->site->unclosed(), 'its chunk, and nothing else');
     }
 
     private function killAWorkerFiveHoursAhead(string $sabotage = ''): void
@@ -387,7 +388,8 @@ abstract class WorkersContract extends TestCase
         $this->site->dispatch(200);
         $workers = array_map(fn(): int => $this->site->worker($env, jobs: 1000), range(1, 6));
         $kills = 0;
-        while (count($this->site->unclosed()) > $units / 10) {
+        for ($round = 0; count($this->site->unclosed()) > $units / 10; $round++) {
+            self::assertLessThan(150, $round, 'it takes about 10');
             usleep(400_000);
             $victim = array_rand($workers);
             $kills += (int) ($this->site->kill($workers[$victim]) === SIGKILL);
