@@ -71,8 +71,10 @@
         "style:fix": "php-cs-fixer fix",
         "test": "phpunit",
         "mutation": [
+            "Composer\\Config::disableProcessTimeout",
             "infection --threads=max --min-msi=90 --with-uncovered --no-progress",
-            "infection --threads=max --min-msi=100 --with-uncovered --no-progress --configuration=infection-sql.json5"
+            "infection --threads=max --min-msi=100 --with-uncovered --no-progress --configuration=infection-sql.json5",
+            "infection --threads=max --min-msi=90 --with-uncovered --no-progress --configuration=infection-laravel.json5"
         ],
         "check": ["@composer validate --strict", "@style", "@analyse", "@layers", "@dependencies", "@test"]
     }

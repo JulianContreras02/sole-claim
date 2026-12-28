@@ -14,6 +14,7 @@
 /docker                           export-ignore
 /examples                         export-ignore
 /experiments                      export-ignore
+/infection-laravel.json5          export-ignore
 /infection-sql.json5              export-ignore
 /infection.json5                  export-ignore
 /phpstan-laravel.neon             export-ignore

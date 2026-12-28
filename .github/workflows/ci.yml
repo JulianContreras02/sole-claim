@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 5 * * 1' # Mondays: the mutation tests are the slowest part, and the rest runs on every push
 
 permissions:
   contents: read
@@ -15,6 +18,7 @@ concurrency:
 jobs:
   quality:
     name: Static analysis, style and layers
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -34,6 +38,7 @@ jobs:
       - run: composer dependencies
 
   tests:
+    if: github.event_name != 'schedule'
     name: PHP ${{ matrix.php }}, ${{ matrix.engine }}${{ matrix.dependencies == 'lowest' && ', lowest dependencies' || '' }}
     runs-on: ubuntu-24.04
     strategy:
@@ -63,7 +68,8 @@ jobs:
             mysql) echo "TEST_MYSQL_DSN=mysql:host=127.0.0.1;port=$(docker compose port mysql 3306 | cut -d: -f2);dbname=sole_claim;user=root;password=secret" ;;
             pgsql) echo "TEST_PGSQL_DSN=pgsql:host=127.0.0.1;port=$(docker compose port pgsql 5432 | cut -d: -f2);dbname=sole_claim;user=postgres;password=secret" ;;
           esac >> "$GITHUB_ENV"
-          echo "SUITES=unit,$name" >> "$GITHUB_ENV"
+          echo "CORE=unit,$name" >> "$GITHUB_ENV"
+          echo "BRIDGE=laravel-$name" >> "$GITHUB_ENV"
       - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
         with:
           php-version: ${{ matrix.php }}
@@ -75,23 +81,52 @@ jobs:
       - name: The lowest Laravel is the one composer.json declares
         if: matrix.dependencies == 'lowest'
         run: composer show laravel/framework | grep -E '^versions.* v13\.0\.0$'
-      - run: vendor/bin/phpunit --testsuite "$SUITES"
+      - run: vendor/bin/phpunit --testsuite "$CORE,$BRIDGE"
       - name: The core alone, with no illuminate/* package installed
         run: |
           composer remove --dev --no-interaction larastan/larastan orchestra/testbench
           if composer show --name-only | grep -E '^(illuminate|laravel)/'; then exit 1; fi
-          vendor/bin/phpunit --testsuite "$SUITES"
+          vendor/bin/phpunit --testsuite "$CORE"
+
+  # Real queue workers that are killed, frozen, cut off and run with a wrong clock. Then a new application that follows the README.
+  workers:
+    if: github.event_name != 'schedule'
+    name: Real workers and README, ${{ matrix.engine }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { engine: mysql, user: root }
+          - { engine: pgsql, user: postgres }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker compose up --detach --build --wait
+      - run: docker compose exec -T php composer install --no-interaction --no-progress
+      - run: docker compose exec -T php vendor/bin/phpunit --testsuite guarantees-${{ matrix.engine }}
+      - name: Follow the README
+        run: |
+          docker compose exec -T mysql mysql -uroot -psecret -e 'CREATE DATABASE readme'
+          docker compose exec -T pgsql psql -U postgres -c 'CREATE DATABASE readme'
+          docker compose exec -T -e DB_CONNECTION=${{ matrix.engine }} -e DB_HOST=${{ matrix.engine }} -e DB_DATABASE=readme \
+            -e DB_USERNAME=${{ matrix.user }} -e DB_PASSWORD=secret php dev/try-readme.sh /tmp/readme
 
   # Breaks the code and every SQL statement on purpose, one piece at a time: a test must notice each of them.
   mutation:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     name: Mutation, ${{ matrix.config }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         include:
           - { config: infection, minimum: 90 }
           - { config: infection-sql, minimum: 100 }
+          - { config: infection-laravel, minimum: 90 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -114,12 +149,12 @@ jobs:
   # The only required check: adding a version to the matrix does not touch the branch protection.
   ci-ok:
     if: always()
-    needs: [quality, tests, mutation]
+    needs: [quality, tests, workers, mutation]
     runs-on: ubuntu-24.04
     steps:
-      - name: Every job succeeded
+      - name: Every job that had to run succeeded
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
           echo "$RESULTS"
-          for result in $RESULTS; do [ "$result" = success ] || exit 1; done
+          for result in $RESULTS; do [ "$result" = success ] || [ "$result" = skipped ] || exit 1; done
