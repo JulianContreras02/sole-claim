@@ -7,6 +7,7 @@ namespace SoleClaim\Laravel\Internal;
 use Illuminate\Database\Connection;
 use Illuminate\Database\DatabaseTransactionRecord;
 use Illuminate\Database\DetectsLostConnections;
+use Illuminate\Database\Events\TransactionCommitting;
 use Illuminate\Foundation\Testing\DatabaseTransactionsManager;
 use SoleClaim\Internal\DatabaseSession;
 use SoleClaim\Internal\Platform;
@@ -58,9 +59,12 @@ final class IlluminateSession implements DatabaseSession
     {
         $connection = $this->connection();
         $level = $connection->transactionLevel();
+        if ($level > 0) {
+            return max(0, $level - $this->ofTheTest($connection));
+        }
 
         // Laravel does not know of a BEGIN sent directly to PDO.
-        return $level === 0 ? (int) $connection->getPdo()->inTransaction() : max(0, $level - $this->ofTheTest($connection));
+        return (int) ($connection->getPdo()->inTransaction() && $this->isAlive($connection));
     }
 
     public function begin(bool $readCommitted): void
@@ -87,8 +91,7 @@ final class IlluminateSession implements DatabaseSession
         if ($readCommitted && $this->platform() === Platform::PostgreSql) {
             // PostgreSQL refuses to change it after the first query, and a listener may have sent one.
             $pdo = $connection->getPdo();
-            $level = $pdo->query('SHOW transaction_isolation');
-            if ($level === false || $level->fetchColumn() !== 'read committed') {
+            if ($this->value($pdo, 'SHOW transaction_isolation') !== 'read committed') {
                 $pdo->exec('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
             }
         }
@@ -96,7 +99,39 @@ final class IlluminateSession implements DatabaseSession
 
     public function commit(): void
     {
-        $this->connection()->commit();
+        $connection = $this->connection();
+        $level = $connection->transactionLevel();
+        if ($level === 0) {
+            throw InvalidUsage::transactionEndedByWrite(); // Laravel would send nothing, and say nothing
+        }
+        if ($level > 1) {
+            $connection->commit(); // inside the transaction of a test
+
+            return;
+        }
+
+        // The listeners of the application run inside the transaction. If one of them hides an error that undid it, the
+        // COMMIT saves nothing and does not complain.
+        $pdo = $connection->getPdo();
+        $id = '';
+        if ($this->platform() === Platform::MySql) {
+            $pdo->exec('DO 1'); // PDO learns from any answer whether there is still a transaction
+            if (! $pdo->inTransaction()) {
+                throw InvalidUsage::transactionUndoneBeforeCommit();
+            }
+        } else {
+            try {
+                $id = $this->value($pdo, 'SELECT pg_current_xact_id()');
+            } catch (\PDOException $e) {
+                throw $e->getCode() === '25P02' ? InvalidUsage::transactionUndoneBeforeCommit($e) : $e;
+            }
+        }
+        $connection->commit();
+        // These run even later. MySQL has no way to ask.
+        if ($id !== '' && $connection->getEventDispatcher()?->hasListeners(TransactionCommitting::class) === true
+            && $this->value($pdo, "SELECT pg_xact_status('$id')") !== 'committed') {
+            throw InvalidUsage::transactionUndoneBeforeCommit();
+        }
     }
 
     public function rollBack(int $depth): void
@@ -112,13 +147,38 @@ final class IlluminateSession implements DatabaseSession
             if (! $this->causedByLostConnection($e)) {
                 throw $e;
             }
-            $connection->disconnect(); // the first releases of Laravel 13 keep the dead PDO, which believes it is in a transaction
+            $connection->disconnect(); // see isAlive()
         }
     }
 
     public function startsFromNothing(): bool
     {
         return $this->ofTheTest($this->connection()) === 0;
+    }
+
+    /** The first releases of Laravel 13 keep a PDO that died inside a transaction, and it believes that it is still in one. */
+    private function isAlive(Connection $connection): bool
+    {
+        try {
+            $connection->getPdo()->query('SELECT 1');
+        } catch (\PDOException $e) {
+            if ($this->causedByLostConnection($e)) {
+                $connection->disconnect();
+
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private function value(\PDO $pdo, string $sql): string
+    {
+        $result = $pdo->query($sql);
+
+        $value = $result === false ? null : $result->fetchColumn();
+
+        return is_string($value) ? $value : '';
     }
 
     /** @throws InvalidUsage */

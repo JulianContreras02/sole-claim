@@ -54,7 +54,11 @@ interface DatabaseSession
     /** @phpstan-impure */
     public function begin(bool $readCommitted): void;
 
-    /** @phpstan-impure */
+    /**
+     * @throws InvalidUsage it was undone before, and the engine would not say so
+     *
+     * @phpstan-impure
+     */
     public function commit(): void;
 
     /**

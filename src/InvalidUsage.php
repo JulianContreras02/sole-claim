@@ -29,6 +29,13 @@ final class InvalidUsage extends \LogicException implements SoleClaimException
     }
 
     /** @internal */
+    public static function transactionUndoneBeforeCommit(?\Throwable $previous = null): self
+    {
+        return new self('A transaction of sole-claim was undone before its commit, and nothing of it was saved. Some code of the application caught a database error inside it: '
+            . 'a listener of DB::listen() or of the events of a transaction, or the closure passed to Unit::complete(). It must rethrow it, or use another connection.', previous: $previous);
+    }
+
+    /** @internal */
     public static function transactionLeftOpenByWrite(): self
     {
         return new self('The closure passed to Unit::complete() opened another transaction and did not end it. Nothing was saved. '

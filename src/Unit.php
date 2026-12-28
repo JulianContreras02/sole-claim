@@ -56,6 +56,9 @@ final class Unit
      * After a false inside a transaction of yours, end it soon: on MySQL it may keep the row locked, and the run that owns
      * the unit now waits for it.
      *
+     * If a listener or a DB::afterCommit() callback of your application throws once it is committed, that exception reaches
+     * you too, with the unit closed and everything saved.
+     *
      * Do not write before or after this call what must exist only once, and do not call other systems inside $write.
      *
      * @param string            $outcome 1 to 64 characters of your own vocabulary: "synced", "rejected"…

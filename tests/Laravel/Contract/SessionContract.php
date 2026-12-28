@@ -5,8 +5,12 @@ declare(strict_types=1);
 namespace SoleClaim\Tests\Laravel\Contract;
 
 use Illuminate\Database\Connection;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\Events\TransactionBeginning;
+use Illuminate\Database\Events\TransactionCommitted;
+use Illuminate\Database\Events\TransactionCommitting;
 use Illuminate\Events\Dispatcher;
+use SoleClaim\Internal\Connection as Core;
 use SoleClaim\InvalidUsage;
 use SoleClaim\Laravel\Internal\IlluminateSession;
 use SoleClaim\SoleClaim;
@@ -162,6 +166,91 @@ abstract class SessionContract extends StoreTestCase
         self::assertSame([], $this->effects());
     }
 
+    // ---- code of the application that runs in the middle: listeners
+
+    /**
+     * After an error, PostgreSQL answers a COMMIT by undoing everything, without complaint. MySQL does the same after a
+     * deadlock. If a listener caught that error, only asking the database shows it.
+     */
+    public function testNothingIsReportedAsSavedIfAListenerHidThatItWasUndone(): void
+    {
+        $guard = $this->guard();
+        $this->prepareDeadlock();
+        $this->listen(QueryExecuted::class, $this->undoInSilence(...));
+
+        foreach ([
+            static fn(Core $connection): bool => $connection->close($guard, null),
+            static fn(Core $connection): bool => $connection->ownTransaction('run', $guard),
+        ] as $transaction) {
+            try {
+                $transaction($this->connectionOn($this->db));
+                self::fail('It must throw.');
+            } catch (InvalidUsage $e) {
+                self::assertStringContainsString('undone before its commit', $e->getMessage());
+            }
+            self::assertSame([null, 0, false], [$this->outcome(), $this->laravel()->transactionLevel(), $this->db->inTransaction()]);
+        }
+    }
+
+    /** The last moment there is. MySQL has no way to ask what became of a transaction: a known limit, written down here. */
+    public function testNorIfItWasUndoneJustBeforeTheCommit(): void
+    {
+        $this->prepareDeadlock();
+        $this->listen(TransactionCommitting::class, $this->undoInSilence(...));
+        if (static::onMySql()) {
+            $this->close(fn() => $this->effect(1));
+        } else {
+            $e = $this->failToClose(fn() => $this->effect(1), InvalidUsage::class);
+            self::assertStringContainsString('undone before its commit', $e->getMessage());
+        }
+        $this->clearDeadlock();
+
+        self::assertSame([[], null], [$this->effects(), $this->outcome()]);
+    }
+
+    public function testAListenerOfTheCommitThatDoesNoHarmChangesNothing(): void
+    {
+        $this->listen(TransactionCommitting::class, fn() => $this->laravel()->select('SELECT 1'));
+        $this->close(fn() => $this->effect(1));
+
+        self::assertSame([[1], 'done'], [$this->effects(), $this->outcome()]);
+    }
+
+    public function testAListenerThatFailsAsTheTransactionStartsDoesNotLeaveItOpen(): void
+    {
+        $this->listen(TransactionBeginning::class, static fn() => throw new \RuntimeException('boom'));
+        $this->failToClose(fn() => $this->effect(1), \RuntimeException::class);
+
+        self::assertSame([0, false], [$this->laravel()->transactionLevel(), $this->db->inTransaction()]);
+    }
+
+    /** It is saved: doing it again would find the work already done and say that it belongs to someone else. */
+    public function testNothingIsRepeatedAfterItsCommit(): void
+    {
+        $guard = $this->guard();
+        $this->listen(TransactionCommitted::class, static function (): never {
+            $deadlock = new \PDOException('of the listener');
+            $deadlock->errorInfo = ['40001', 0, ''];
+            throw $deadlock;
+        });
+        foreach (['close', 'ownTransaction'] as $method) {
+            $times = 0;
+            $once = static function () use (&$times, $guard): bool {
+                $times++;
+
+                return $guard();
+            };
+            try {
+                $connection = $this->connectionOn($this->db);
+                $method === 'close' ? $connection->close($once, null) : $connection->ownTransaction('run', $once);
+                self::fail('It must throw.');
+            } catch (\PDOException $e) {
+                self::assertSame('of the listener', $e->getMessage());
+            }
+            self::assertSame([1, 'done', 0], [$times, $this->outcome(), $this->laravel()->transactionLevel()]);
+        }
+    }
+
     // ---- connections that die
 
     public function testItReconnectsAfterLosingAnIdleConnection(): void
@@ -234,6 +323,28 @@ abstract class SessionContract extends StoreTestCase
         self::assertSame([null, 0], [$this->outcome(), $this->laravel()->transactionLevel()]);
     }
 
+    /** With a persistent PDO the new connection is the same session: the savepoint is still there, but Laravel would not commit. */
+    public function testWritesThatReconnectToTheSameSessionAreRejected(): void
+    {
+        $e = $this->failToClose(function (): void {
+            $this->laravel()->setPdo($this->db);
+            $this->effect(1);
+        }, InvalidUsage::class);
+
+        self::assertStringContainsString('ended the transaction', $e->getMessage());
+        self::assertSame([[], null, false], [$this->effects(), $this->outcome(), $this->db->inTransaction()]);
+    }
+
+    /** The first releases of Laravel 13 keep the dead PDO after a DB::transaction() of the user, and it says that it is in one. */
+    public function testATransactionThatDiedWithItsConnectionIsNotJoined(): void
+    {
+        $this->db->beginTransaction();
+        $this->cut();
+        $this->close(fn() => $this->laravel()->statement("INSERT INTO {$this->table}_effects (id) VALUES (1)"));
+
+        self::assertSame([[1], 'done'], [$this->effects(), $this->outcome()]);
+    }
+
     public function testATransactionLostWithItsConnectionIsNotLeftOpen(): void
     {
         $this->registered();
@@ -290,6 +401,23 @@ abstract class SessionContract extends StoreTestCase
         $this->registered();
 
         self::assertCount(1, $this->soleClaim->claimable($this->work));
+    }
+
+    /** @param class-string $event */
+    private function listen(string $event, \Closure $listener): void
+    {
+        $this->guard(); // registers the unit first, without the listener
+        $events = new Dispatcher();
+        $events->listen($event, $listener);
+        $this->laravel()->setEventDispatcher($events);
+    }
+
+    private function undoInSilence(): void
+    {
+        try {
+            $this->sufferDeadlock();
+        } catch (\PDOException) {
+        }
     }
 
     private function registered(): void

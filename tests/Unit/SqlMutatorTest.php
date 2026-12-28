@@ -13,8 +13,8 @@ use SoleClaim\Dev\SqlMutator;
 /** The mutation tests promise that every SQL statement is attacked. This is what makes that promise true for the next one. */
 final class SqlMutatorTest extends TestCase
 {
-    /** Statements that only change how fast something is. */
-    private const array WITHOUT_EFFECT = ['SET LOCAL jit = off'];
+    /** Statements that only change how fast something is, or that have no part to break. */
+    private const array WITHOUT_EFFECT = ['SET LOCAL jit = off', 'SELECT 1', 'SELECT pg_current_xact_id()'];
 
     public function testEveryStatementOfTheLibraryHasMutants(): void
     {

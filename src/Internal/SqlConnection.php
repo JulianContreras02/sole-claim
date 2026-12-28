@@ -37,14 +37,13 @@ final class SqlConnection implements Connection
         $depth = $this->session->depth();
         $joined = $depth > 0;
         for ($try = 1; ; $try++) {
-            $writing = false;
-            if (! $joined) {
-                $this->session->begin(readCommitted: false);
-            }
             // A close may run inside the writes of another one: each needs its own.
             $savepoint = 'sole_claim_' . ++self::$savepoints;
-            $opened = false;
+            $writing = $opened = $committing = false;
             try {
+                if (! $joined) {
+                    $this->session->begin(readCommitted: false);
+                }
                 $this->openSavepoint($savepoint);
                 $opened = true;
                 $won = $guard();
@@ -56,6 +55,7 @@ final class SqlConnection implements Connection
                     $this->proveStillOpen($savepoint, max(1, $depth));
                 }
                 if (! $joined) {
+                    $committing = true;
                     $this->session->commit();
                 }
 
@@ -66,7 +66,7 @@ final class SqlConnection implements Connection
                 } elseif ($opened) {
                     $this->undoTo($savepoint, $depth, $e);
                 }
-                if ($joined || $writing || $try === self::MAX_TRIES || ! $this->canRepeat($e)) {
+                if ($joined || $writing || $committing || $try === self::MAX_TRIES || ! $this->canRepeat($e)) {
                     throw $e;
                 }
             }
@@ -79,15 +79,17 @@ final class SqlConnection implements Connection
             throw InvalidUsage::insideTransaction($operation);
         }
         for ($try = 1; ; $try++) {
+            $committing = false;
             try {
                 $this->session->begin(readCommitted: true);
                 $result = $work();
+                $committing = true; // from here on, what fails may be a listener, with everything saved
                 $this->session->commit();
 
                 return $result;
             } catch (\Throwable $e) {
                 $this->undo($e);
-                if ($try === self::MAX_TRIES || ! $this->canRepeat($e)) {
+                if ($committing || $try === self::MAX_TRIES || ! $this->canRepeat($e)) {
                     throw $e;
                 }
                 usleep(random_int(1_000, 5_000 * 2 ** $try));
