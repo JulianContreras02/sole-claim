@@ -13,7 +13,6 @@ return new class extends Migration {
             $t->double('changed_at')->default(0); $t->index(['partition_key', 'status', 'attempts', 'id']);
         });
         Schema::create('effects', function (Blueprint $t): void { $t->id(); $t->string('unit_key', 64); $t->string('run', 64); }); // no UNIQUE on purpose: a double effect must be visible
-        Schema::create('p_locks', function (Blueprint $t): void { $t->string('name', 191)->primary(); $t->string('owner', 64)->nullable(); $t->double('expires_at')->nullable(); });
         (new Symfony\Component\Lock\Store\PdoStore(DB::connection()->getPdo()))->createTable();
     }
 };

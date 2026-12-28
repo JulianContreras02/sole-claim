@@ -1,10 +1,12 @@
 <?php
 declare(strict_types=1);
 namespace App\Console\Commands;
-use App\Arms\{Proto, Timings};
-use App\Jobs\{NativePartition, ProtoPartition};
+use App\Arms\Timings;
+use App\Jobs\{LibraryPartition, NativePartition};
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\{Cache, DB};
+use RuntimeException;
+use SoleClaim\{SoleClaim, Source};
 use Throwable;
 final class ArmTick extends Command
 {
@@ -19,15 +21,19 @@ final class ArmTick extends Command
     }
     private function round(): void
     {
-        $proto = env('ARM') === 'proto';
-        if ($proto) { Proto::watchdog(Timings::STALE); }
+        if (env('ARM') === 'library') { $this->library(app(SoleClaim::class)); return; }
         $claim = fn () => DB::table('units')->insertOrIgnoreUsing(['unit_key', 'partition_key', 'status'],
             DB::table('source as s')->leftJoin('units as u', 'u.unit_key', '=', 's.unit_key')->whereNull('u.id')
                 ->select(['s.unit_key', 's.partition_key'])->selectRaw("'pending'")->orderBy('s.id')->limit(500));
         if ((string) env('ABLATE', '') === 'noclaimlock') { $claim(); }
-        elseif ($proto) { $o = bin2hex(random_bytes(8)); if (Proto::acquire('claim', $o, Timings::LOCK)) { try { $claim(); } finally { Proto::release('claim', $o); } } }
         else { Cache::lock('claim', Timings::LOCK)->get($claim); }
-        $todo = DB::table('units')->whereIn('status', ['pending', 'failed'])->distinct()->orderBy('partition_key')->pluck('partition_key');
-        foreach ($todo as $p) { $proto ? ProtoPartition::dispatch($p) : NativePartition::dispatch($p); }
+        $todo = DB::table('units')->where('status', 'pending')->distinct()->orderBy('partition_key')->pluck('partition_key');
+        foreach ($todo as $p) { NativePartition::dispatch($p); }
+    }
+    private function library(SoleClaim $soleClaim): void
+    {
+        $registration = $soleClaim->register(LibraryPartition::workload(), Source::query('SELECT unit_key, partition_key, id AS sort_key FROM source'));
+        if ($registration->invalid !== []) { throw new RuntimeException('Invalid rows.'); }
+        foreach ($soleClaim->claimable(LibraryPartition::workload()) as $p) { LibraryPartition::dispatch($p->partition); }
     }
 }

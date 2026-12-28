@@ -30,6 +30,11 @@ $worker = [...$artisan, 'queue:work', '--sleep=0.1', '--tries=1', '--timeout='.(
 $mig = proc_open([...$artisan, 'migrate', '--force', '-q'], [1 => ['file', $log.'.err', 'a'], 2 => ['file', $log.'.err', 'a']], $pp, '/app', $env);
 if (proc_close($mig) !== 0) { fwrite(STDERR, "migrate failed: ".file_get_contents($log.'.err')); exit(1); }
 $pdo = new PDO($my ? "mysql:host=$host;dbname=$db" : "pgsql:host=$host;dbname=$db", $user, 'secret', $opt);
+if ($arm === 'library') {   // the same questions for every arm: its table, seen as the one of the recipe
+    $pdo->exec('DROP TABLE units');
+    $pdo->exec("CREATE VIEW units AS SELECT unit_key, partition_key, CASE state WHEN 'completed' THEN 'done' ELSE state END AS status,
+        outcome AS done_by, (SELECT MAX(e.run) FROM effects e WHERE e.unit_key = w.unit_key) AS last_run FROM work_units w");
+}
 $n = $sc === 'claimrace' ? 4000 : 60; $rows = [];
 $one = in_array($sc, ['dup', 'skew_host', 'conn', 'pause_mid'], true);   // one busy partition: the second worker always contends for it
 foreach ($one ? ['a'] : ['a', 'b', 'c'] as $p) { for ($i = 1; $i <= ($sc === 'claimrace' ? intdiv($n, 3) : ($one ? 120 : $n)); $i++) { $rows[] = sprintf("('%s-%03d','%s')", $p, $i, $p); } }
