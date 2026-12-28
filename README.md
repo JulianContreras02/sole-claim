@@ -15,7 +15,6 @@ Needs PHP 8.5, Laravel 13, and MySQL 8.4+ or PostgreSQL 15+. The SQLite database
 ```bash
 composer require sole-claim/sole-claim
 php artisan vendor:publish --tag=sole-claim-migrations
-php artisan migrate
 ```
 
 As an example, this welcomes every new user by email. It notes the date in a column of the application:
@@ -36,6 +35,10 @@ return new class extends Migration
 };
 ```
 
+```bash
+php artisan migrate
+```
+
 The job is an ordinary one. It receives a few units at a time, does the slow part, and closes each one together with its own writes:
 
 ```php
@@ -52,6 +55,7 @@ use Illuminate\Support\Facades\Mail;
 use SoleClaim\SoleClaim;
 use SoleClaim\Workload;
 use Symfony\Component\Mailer\Exception\TransportExceptionInterface;
+use Symfony\Component\Mime\Exception\RfcComplianceException;
 
 class WelcomeUsers implements ShouldQueue
 {
@@ -62,7 +66,8 @@ class WelcomeUsers implements ShouldQueue
 
     public static function workload(): Workload
     {
-        // Ten emails take 40 s at worst. If the worker dies, its units come back 120 s after it claimed them.
+        // Your estimate of what ten emails take at worst: set a "timeout" for the mailer in config/mail.php, it has none.
+        // If the worker dies, its units come back 120 s after it claimed them.
         return new Workload('welcome', chunkSize: 10, worstChunkSeconds: 40, leaseSeconds: 120);
     }
 
@@ -70,7 +75,13 @@ class WelcomeUsers implements ShouldQueue
     {
         $soleClaim->run(self::workload(), 'all', budgetSeconds: 30, work: function (array $units): void {
             foreach ($units as $unit) {
-                $user = User::findOrFail($unit->key);
+                $user = User::find($unit->key);
+
+                if ($user === null) {
+                    (void) $unit->completeWithoutWriting('deleted'); // an exception here would come back every minute
+
+                    continue;
+                }
 
                 try {
                     Mail::raw("Welcome, $user->name!", function (Message $message) use ($user, $unit): void {
@@ -79,6 +90,10 @@ class WelcomeUsers implements ShouldQueue
                     });
                 } catch (TransportExceptionInterface $e) {
                     $unit->fail($e); // it will be claimed again
+
+                    continue;
+                } catch (RfcComplianceException) {
+                    (void) $unit->completeWithoutWriting('invalid address'); // trying again would not help
 
                     continue;
                 }
@@ -95,6 +110,8 @@ class WelcomeUsers implements ShouldQueue
     }
 }
 ```
+
+Closing a unit returns `false` if another worker has it now, and PHP asks you to look at that answer: ignoring it raises a warning, which Laravel turns into an exception. When it changes nothing for you, write `(void)`.
 
 A scheduled task registers what is new and sends a job if there is something to claim. It is also what recovers the work of a dead worker:
 
@@ -123,7 +140,7 @@ Schedule::call(function (SoleClaim $soleClaim): void {
 })->everyMinute()->name('welcome-users');
 ```
 
-Then run the scheduler and as many workers as you like:
+Then run the scheduler and the workers. This example has a single partition, `'all'`, so it sends one job per minute; with several, such as one per country, more workers go faster:
 
 ```bash
 php artisan schedule:work
@@ -132,7 +149,7 @@ php artisan queue:work
 
 ### Testing your job
 
-`RefreshDatabase` works as always: the transaction it opens around each test does not count as one of yours.
+A new application runs its tests on SQLite. In `phpunit.xml`, set `DB_CONNECTION` and `DB_DATABASE` to a MySQL or PostgreSQL database that is only for tests: `RefreshDatabase` empties it. The transaction it opens around each test does not count as one of yours.
 
 ```php
 <?php // tests/Feature/WelcomeUsersTest.php
@@ -172,7 +189,7 @@ Publish them only to change them: `php artisan vendor:publish --tag=sole-claim-c
 | Setting | Default | |
 |---|---|---|
 | `connection` | the default one | Must be the connection your jobs write with |
-| `table` | `work_units` | Set it before running the migration |
+| `table` | `work_units` | Set it before running the migration. At most 47 characters, with the prefix of the connection |
 
 ## Without Laravel
 
