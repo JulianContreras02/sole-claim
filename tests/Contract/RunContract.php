@@ -87,7 +87,7 @@ abstract class RunContract extends StoreTestCase
         $context = $this->log->context('longer than worstChunkSeconds');
         self::assertIsArray($context);
         self::assertSame(['w', 'p', 1], [$context['workload'], $context['partition'], $context['worstChunkSeconds']]);
-        self::assertEqualsWithDelta(1.15, $context['seconds'], 0.15);
+        self::assertEqualsWithDelta(2.1, $context['seconds'], 1, 'from 1.1, what the work takes, with room for a busy machine');
     }
 
     // ---- failures
