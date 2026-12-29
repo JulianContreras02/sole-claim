@@ -11,7 +11,8 @@ use SoleClaim\Workload;
 require __DIR__ . '/../vendor/autoload.php';
 require __DIR__ . '/invoicing.php'; // issueInvoice(): one HTTP call with a 2 s timeout
 
-$pdo = new PDO('mysql:host=127.0.0.1;dbname=shop;charset=utf8mb4', 'shop', (string) getenv('DB_PASSWORD'));
+$env = getenv();
+$pdo = new PDO($env['DB_DSN'] ?? 'mysql:host=127.0.0.1;dbname=shop;charset=utf8mb4', $env['DB_USER'] ?? 'shop', $env['DB_PASSWORD'] ?? '');
 $soleClaim = SoleClaim::usingPdo($pdo);
 
 // Ten calls of 2 s at most, plus their commits, fit in 25 s. The orders of a run that dies come back after 60 s.

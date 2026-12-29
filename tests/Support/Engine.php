@@ -28,6 +28,13 @@ enum Engine: string
         return new \PDO($this === self::MySql ? "$dsn;charset=$charset" : $dsn, options: $options + [\PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION]);
     }
 
+    public function connectTo(string $database): \PDO
+    {
+        $config = $this->config();
+
+        return new \PDO("{$this->value}:host={$config['host']};port={$config['port']};dbname=$database", $config['username'], $config['password']);
+    }
+
     /** @return array<string, string> the same database, as config/database.php declares a connection */
     public function config(): array
     {

@@ -9,7 +9,7 @@ declare(strict_types=1);
  */
 function issueInvoice(string $orderId, string $idempotencyKey): string
 {
-    $curl = curl_init('https://invoicing.example/orders/' . rawurlencode($orderId));
+    $curl = curl_init((getenv()['INVOICING_URL'] ?? 'https://invoicing.example') . '/orders/' . rawurlencode($orderId));
     curl_setopt_array($curl, [
         CURLOPT_POST => true,
         CURLOPT_RETURNTRANSFER => true,
