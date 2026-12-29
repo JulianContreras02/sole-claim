@@ -171,11 +171,15 @@ final class IlluminateSession implements DatabaseSession
         return true;
     }
 
+    /**
+     * Without preparing it: a libpq older than 17 frees each prepared statement with a DEALLOCATE. For PostgreSQL that is
+     * already a query, and after one the isolation level cannot change.
+     */
     private function value(\PDO $pdo, string $sql): string
     {
-        $result = $pdo->query($sql);
-
-        $value = $result === false ? null : $result->fetchColumn();
+        $statement = $pdo->prepare($sql, [\PDO::ATTR_EMULATE_PREPARES => true]);
+        $statement->execute();
+        $value = $statement->fetchColumn();
 
         return is_string($value) ? $value : '';
     }
