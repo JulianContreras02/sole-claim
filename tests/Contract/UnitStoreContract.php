@@ -293,7 +293,11 @@ abstract class UnitStoreContract extends StoreTestCase
     {
         $all = $this->claimed('a', 'b', 'c');
         if (! static::onMySql()) {
-            $this->age('a'); // writes the row again, after the others
+            $stored = fn(): array => array_column($this->rows("SELECT id FROM {$this->table} ORDER BY ctid"), 'id');
+            for ($i = 0; $stored()[0] === $all[0]->id; $i++) { // each time it goes to any free place, which may be the first one
+                self::assertLessThan(50, $i, 'The rows are still in order.');
+                $this->age('a');
+            }
             $this->db->exec('SET enable_indexscan = off');
             $this->db->exec('SET enable_bitmapscan = off');
         }
