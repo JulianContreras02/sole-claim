@@ -1,16 +1,21 @@
 * text=auto eol=lf
 *.jsonl linguist-generated
 
-# What `composer require` downloads: src/, resources/, composer.json, the licence and the README.
+# What `composer require` downloads: src/, resources/, composer.json, the licence and the README in English.
 /.editorconfig                    export-ignore
 /.gitattributes                   export-ignore
 /.github                          export-ignore
 /.gitignore                       export-ignore
 /.php-cs-fixer.dist.php           export-ignore
+/CHANGELOG.md                     export-ignore
+/CONTRIBUTING.md                  export-ignore
+/README.es.md                     export-ignore
+/SECURITY.md                      export-ignore
 /compose.yaml                     export-ignore
 /composer-dependency-analyser.php export-ignore
 /deptrac.yaml                     export-ignore
 /dev                              export-ignore
+/docs                             export-ignore
 /docker                           export-ignore
 /examples                         export-ignore
 /experiments                      export-ignore
